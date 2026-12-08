@@ -241,31 +241,177 @@ def _connect_controller_with_checks(args: argparse.Namespace) -> Any:
     return ctrl_obj
 
 
+def _is_windows() -> bool:
+    return sys.platform.startswith("win")
+
+
+def resolve_ctrl_mode(args: argparse.Namespace) -> str:
+    """解析控制器模式：Windows 保持原有默认（prod=cloud / dev=cdp），其它平台默认 linux。"""
+    if args.controller:
+        return args.controller
+    if _is_windows():
+        return "cdp" if args.env == "dev" else "cloud"
+    return "linux"
+
+
+def resolve_cdp_port(args: argparse.Namespace) -> int:
+    if cdp_port:
+        return int(cdp_port)
+    return 9229 if _is_windows() else 9222
+
+
+def _apply_inference_provider(resource: Resource, name: str) -> None:
+    """把识别/OCR 推理切到指定 onnxruntime 执行后端（失败则保持 CPU，不影响主流程）。"""
+    try:
+        import maa.library as lib
+
+        enum = getattr(lib, "MaaInferenceExecutionProvider", None)
+        if enum is None:
+            print(f"[Runner] 未找到 MaaInferenceExecutionProvider，跳过 --inference {name}")
+            return
+        target = None
+        for attr in dir(enum):
+            if attr.upper() == name.upper():
+                target = getattr(enum, attr)
+                break
+        if target is None:
+            choices = [a for a in dir(enum) if not a.startswith("_")]
+            print(f"[Runner] 未知推理后端 {name!r}，可用: {choices}")
+            return
+        ok = resource.set_inference(int(target), 0)
+        print(f"[Runner] 推理后端 -> {name} ok={ok}")
+    except Exception as exc:
+        print(f"[Runner] 设置推理后端失败（忽略，继续用 CPU）: {exc}")
+
+
+def _type_second_password(controller, pwd: str) -> None:
+    """逐键输入二级密码。
+
+    密码框在**远端云电脑**里，`Input.insertText` 只写进本地页面 DOM，对远端无效，
+    必须发真实按键事件（播放器会把 keydown/keyup 转发给远端）。
+    """
+    for _ in range(len(pwd) + 4):
+        controller.post_click_key(8).wait()  # VK_BACK 清空可能残留的输入
+    for ch in pwd:
+        up = ch.upper()
+        if up.isalnum():
+            vk = ord(up)
+        else:
+            vk = {"-": 189, ".": 190, "_": 189}.get(ch, 0)
+        if vk:
+            controller.post_click_key(vk).wait()
+
+
+def preflight_handle_security_verify(tasker: Tasker, controller, *, attempts: int = 1) -> bool:
+    """任务开始前的前置检查：若画面停在「安全验证/二级密码」弹窗，先把它处理掉。
+
+    这种弹窗会盖住整个游戏画面，导致所有识别与点击全部失效（连 EnterBlackSiteEntry
+    都会失败），所以必须在任务入口处清理，而不是只在制造流程里处理。
+    未配置密码时只告警不猜测；连续失败达到上限后进入冷却，避免把账号试锁。
+    """
+    from agent.craft_service import (
+        record_secpwd_result,
+        resolve_second_password,
+        secpwd_guard_blocks,
+    )
+
+    for _ in range(attempts):
+        try:
+            job = tasker.post_task("BlackSiteDetectSecurityVerify")
+            job.wait().get()
+        except Exception as exc:
+            print(f"[Runner] 前置检查失败（忽略）: {exc}")
+            return False
+        if not job.succeeded:
+            return False
+
+        blocked = secpwd_guard_blocks()
+        if blocked:
+            print(f"[Runner] 🛑 {blocked}")
+            return False
+
+        pwd = resolve_second_password()
+        if not pwd:
+            print("[Runner] ⚠️ 画面停在二级密码弹窗，但未配置密码，无法自动继续")
+            return False
+
+        print("[Runner] 🔐 前置检查：检测到二级密码弹窗，逐键输入并确认...")
+        tasker.post_task("SecurityVerifyFocusInput").wait()
+        time.sleep(0.4)
+        _type_second_password(controller, pwd)
+        time.sleep(0.4)
+        tasker.post_task("SecurityVerifyConfirm").wait()
+        time.sleep(1.2)
+
+        job = tasker.post_task("BlackSiteDetectSecurityVerify")
+        job.wait().get()
+        if not job.succeeded:
+            record_secpwd_result(True)
+            print("[Runner] ✅ 二级密码验证通过")
+            return True
+        record_secpwd_result(False)
+        print("[Runner] ⚠️ 二级密码验证后弹窗仍在（密码错误？），不再重试")
+        return False
+    return False
+
+
 def create_controller(args: argparse.Namespace):
     if args.test_image:
         ctrl = StaticImageController(Path(args.test_image).resolve())
         ctrl.set_screenshot_target_short_side(720)
         return ctrl
 
-    ctrl_mode = args.controller or ("cdp" if args.env == "dev" else "cloud")
+    ctrl_mode = resolve_ctrl_mode(args)
+    cdp_port = resolve_cdp_port(args)
     should_auto_launch = (
         args.task in AUTO_LAUNCH_TASKS
         and not args.dry_run
         and not getattr(args, "no_auto_launch", False)
     )
 
-    if ctrl_mode == "cdp":
-        if not _cdp_page_ready(args.cdp_port) and should_auto_launch:
-            print(f"[Runner][{args.env.upper()}] 未检测到 CDP 云游戏外壳 (127.0.0.1:{args.cdp_port})，正在自动启动 (1280x720)...")
-            _launch_cloud_shell_process(args.env, debug_port=args.cdp_port)
+    if ctrl_mode == "linux":
+        # Linux：headless Chrome + CDP，替代 Windows 的 WebView2 外壳。
+        from linux.launch_cloud_linux import ensure_cloud
+
+        print(
+            f"[Runner][{args.env.upper()}] Linux 模式：确保 headless Chrome + START 云游戏页"
+            f" (CDP {cdp_port})"
+        )
+        ensure_cloud(
+            port=cdp_port,
+            chrome=getattr(args, "chrome", "") or "",
+            auto_launch=not getattr(args, "no_auto_launch", False),
+        )
+        ctrl = CdpCloudController(host="127.0.0.1", port=cdp_port)
+    elif ctrl_mode == "cdp":
+        if not _is_windows():
+            # 非 Windows 下 "cdp" 与 "linux" 是同一套传输，但下面的自动拉起会去执行
+            # 需要 maaend-cloud.exe 的 Windows 逻辑，所以改走 Linux 启动器。
+            from linux.launch_cloud_linux import ensure_cloud
+
+            print(
+                f"[Runner][{args.env.upper()}] 非 Windows 平台：--controller cdp 等价于 linux 模式"
+            )
+            ensure_cloud(
+                port=cdp_port,
+                chrome=getattr(args, "chrome", "") or "",
+                auto_launch=not getattr(args, "no_auto_launch", False),
+            )
+            ctrl = CdpCloudController(host="127.0.0.1", port=cdp_port)
+            ctrl.set_screenshot_target_short_side(720)
+            return ctrl
+
+        if not _cdp_page_ready(cdp_port) and should_auto_launch:
+            print(f"[Runner][{args.env.upper()}] 未检测到 CDP 云游戏外壳 (127.0.0.1:{cdp_port})，正在自动启动 (1280x720)...")
+            _launch_cloud_shell_process(args.env, debug_port=cdp_port)
             deadline = time.time() + 25.0
             while time.time() < deadline:
-                if _cdp_page_ready(args.cdp_port):
+                if _cdp_page_ready(cdp_port):
                     break
                 time.sleep(0.5)
             time.sleep(3.0)
-        print(f"[Runner][{args.env.upper()}] 使用 CDP 控制器连接 127.0.0.1:{args.cdp_port}")
-        ctrl = CdpCloudController(host="127.0.0.1", port=args.cdp_port)
+        print(f"[Runner][{args.env.upper()}] 使用 CDP 控制器连接 127.0.0.1:{cdp_port}")
+        ctrl = CdpCloudController(host="127.0.0.1", port=cdp_port)
     elif ctrl_mode == "cloud":
         win_regex = _cloud_shell_window_regex(args.env)
         try:
@@ -324,11 +470,30 @@ def main() -> int:
     )
     parser.add_argument(
         "--controller",
-        choices=["cloud", "cdp", "native"],
+        choices=["cloud", "cdp", "native", "linux"],
         default=None,
-        help="控制器类型（留空则 prod 默认 cloud，dev 默认 cdp）",
+        help=(
+            "控制器类型（留空则 Windows: prod=cloud / dev=cdp；"
+            "Linux: linux=headless Chrome + CDP）"
+        ),
     )
-    parser.add_argument("--cdp-port", type=int, default=9229, help="CDP 调试端口 (默认: 9229)")
+    parser.add_argument(
+        "--cdp-port",
+        type=int,
+        default=None,
+        help="CDP 调试端口（留空则 Windows: 9229，Linux: 9222）",
+    )
+    parser.add_argument(
+        "--chrome",
+        default="",
+        help="Linux 模式下 Chrome/Edge 可执行文件路径（留空自动探测）",
+    )
+    parser.add_argument(
+        "--inference",
+        default="",
+        choices=["", "cpu", "cuda", "dml", "coreml", "webgpu"],
+        help="MaaFramework 推理执行后端（留空=默认 CPU；有 Intel 核显时可试 webgpu）",
+    )
     parser.add_argument(
         "--task",
         default="BlackSiteAutoCraftEntry",
@@ -385,6 +550,8 @@ def main() -> int:
     if not resource.post_bundle(str(RESOURCE_DIR)).wait().succeeded:
         raise RuntimeError(f"加载资源包失败: {RESOURCE_DIR}")
     print(f"[Runner][{args.env.upper()}] 资源加载完成，已加载节点数: {len(resource.node_list)}")
+    if getattr(args, "inference", ""):
+        _apply_inference_provider(resource, args.inference)
 
     stop_requested = False
 
@@ -425,7 +592,10 @@ def main() -> int:
     tasker = Tasker()
     controller = _connect_and_bind(tasker)
 
-    ctrl_mode = args.controller or ("cdp" if args.env == "dev" else "cloud")
+    # 二级密码弹窗会挡住一切识别：任务开始前先清理（仅在配置了密码时才会真正输入）
+    preflight_handle_security_verify(tasker, controller)
+
+    ctrl_mode = resolve_ctrl_mode(args)
     is_craft_task = args.task in (
         "BlackSiteAutoCraftEntry",
         "BlackSiteCraftLoopEntry",

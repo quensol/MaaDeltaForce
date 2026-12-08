@@ -26,7 +26,10 @@ from agent.craft_service import (
     load_user_config,
     normalize_ocr_text,
     parse_price,
+    record_secpwd_result,
+    secpwd_guard_blocks,
     parse_remain_seconds,
+    resolve_second_password,
     resolve_wait_list,
 )
 from agent.profit_service import (
@@ -150,6 +153,69 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
     def _press_space(self, context: Context) -> None:
         context.run_action("BlackSitePressSpace")
+
+    def _type_second_password(self, context: Context, pwd: str) -> None:
+        """把二级密码逐键敲进去。
+
+        云游戏的密码框在**远端云电脑**里，`Input.insertText` 只会写进本地页面的 DOM，
+        对远端无效；必须发真实按键事件（播放器会把 keydown/keyup 转发给远端）。
+        """
+        controller = context.tasker.controller
+        # 先清空可能残留的输入（空字段时 Backspace 无副作用）
+        for _ in range(len(pwd) + 4):
+            controller.post_click_key(8).wait()  # VK_BACK
+        for ch in pwd:
+            up = ch.upper()
+            if up.isalnum():
+                vk = ord(up)  # 0-9 -> 48-57, A-Z -> 65-90
+            else:
+                vk = {"-": 189, ".": 190, "_": 189}.get(ch, 0)
+            if vk:
+                controller.post_click_key(vk).wait()
+
+    def _maybe_handle_security_verify(self, context: Context, image: np.ndarray | None = None) -> bool:
+        """处理「安全验证 / 二级密码」弹窗（购买、开造、进入仓库等敏感操作会触发）。
+
+        返回 True 表示"检测到并成功验证"，False 表示"没检测到"或"验证失败"。
+        密码来源：环境变量 MAA_SECOND_PASSWORD 或 config/local_secrets.yaml（不入库）。
+        未配置密码时只告警、不猜测；连续失败达到上限后不再尝试，避免把账号试锁。
+        """
+        img = image if image is not None else self._grab_image(context)
+        reco = context.run_recognition("BlackSiteDetectSecurityVerify", img)
+        if not (reco and reco.hit):
+            return False
+
+        pwd = resolve_second_password()
+        if not pwd:
+            print(
+                "[MaaCraft] ⚠️ 触发「安全验证」二级密码弹窗，但未配置密码"
+                "（环境变量 MAA_SECOND_PASSWORD 或 config/local_secrets.yaml），无法自动继续。"
+            )
+            return False
+
+        blocked = secpwd_guard_blocks()
+        if blocked:
+            print(f"[MaaCraft] 🛑 {blocked}")
+            return False
+
+        print("[MaaCraft] 🔐 检测到二级密码弹窗，逐键输入并确认...")
+        context.run_task("SecurityVerifyFocusInput")
+        time.sleep(0.4)
+        self._type_second_password(context, pwd)
+        time.sleep(0.4)
+        context.run_task("SecurityVerifyConfirm")
+        time.sleep(1.0)
+
+        after = self._grab_image(context)
+        still = context.run_recognition("BlackSiteDetectSecurityVerify", after)
+        if still and still.hit:
+            record_secpwd_result(False)
+            print("[MaaCraft] ⚠️ 二级密码验证后弹窗仍在，放弃本次敏感操作")
+            return False
+
+        record_secpwd_result(True)
+        print("[MaaCraft] ✅ 二级密码验证通过")
+        return True
 
     # ---------- 识别辅助 ----------
 
@@ -297,6 +363,8 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
                     print(f"[MaaCraft] 一键补齐清单总价 {price:,}，点击购买 {price_xy}...")
                     self._click(context, price_xy[0], price_xy[1], post_delay_ms=2500)
+                    # 购买会触发二级密码验证（账号开启时），就地处理
+                    self._maybe_handle_security_verify(context)
 
                 # 买完后复检详情页按钮状态
                 img = self._grab_image(context)
@@ -339,6 +407,8 @@ class BlackSiteCraftOrchestrator(CustomAction):
         if "生产" in btn_text or "制造" in btn_text:
             print(f"[MaaCraft] 材料已齐，点击 {btn_text!r} ({click_xy}) 开始制造 {target}")
             self._click(context, click_xy[0], click_xy[1], post_delay_ms=2500)
+            # 开造可能触发二级密码：配置了密码就自动填，没配则交给 _check_security_verify 抛异常等人处理
+            self._maybe_handle_security_verify(context)
             # 回特勤处主界面复核该制造台确实已进入倒计时，确认开造成功后再扣减静态队列
             dash_img = self._ensure_back_on_craft_page(context)
             if not self._is_on_craft_page(context, dash_img):
@@ -616,6 +686,10 @@ class BlackSiteCraftOrchestrator(CustomAction):
             img = self._grab_image(context)
             if self._is_on_craft_page(context, img):
                 return img
+            # 二级密码弹窗会挡住一切后续识别：配了密码就自动填并重试；
+            # 没配密码则沿用上游逻辑抛 SecurityVerifyRequiredError，等人工处理
+            if self._maybe_handle_security_verify(context, img):
+                continue
             sec_hint = self._check_security_verify(context, img)
             if sec_hint:
                 raise SecurityVerifyRequiredError(sec_hint)
@@ -626,7 +700,11 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 if self._is_on_craft_page(context, img):
                     return img
                 continue
-            if self._dismiss_popup_confirm(context, img):
+            confirm = context.run_recognition("BlackSiteDismissPopupConfirm", img)
+            if confirm and confirm.hit:
+                # 必须用 run_task（识别+动作一起跑）：此处若用 run_action，
+                # 没有识别结果就没有目标框，会报 "failed to get target rect" 而空转。
+                context.run_task("BlackSiteDismissPopupConfirm")
                 time.sleep(0.5)
                 continue
             self._press_esc(context)
@@ -779,6 +857,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
         print(f"[MaaCraft] 收取 {label} 完成物品...")
         self._click(context, click_pt[0], click_pt[1], post_delay_ms=450)
 
+        # 领取偶尔也会触发二级密码验证（账号开启时）
+        self._maybe_handle_security_verify(context)
+
         # 第 1 道防线：450ms 立即捕捉顶部瞬时“仓库空间不足” Toast
         img_fast = self._grab_image(context)
         full_hint = self._check_stash_full(context, img_fast)
@@ -899,9 +980,18 @@ class BlackSiteCraftOrchestrator(CustomAction):
             if dry_run:
                 raise RuntimeError("当前不在特勤处制造主页面（dry_run 模式不自动跳转）")
             print("[MaaCraft] 当前不在特勤处制造主页面，尝试自动进入...")
-            context.run_task("EnterBlackSiteEntry")
-            img = self._grab_image(context)
-            if not self._is_on_craft_page(context, img):
+            # 云游戏空闲一段时间会退回大厅/模式选择，且首次点击常被播放器吞掉，
+            # 所以这里重试几次而不是一次失败就抛异常（无人值守时必须能自愈）。
+            for attempt in range(3):
+                if context.tasker.stopping:
+                    return [], set(), set()
+                context.run_task("EnterBlackSiteEntry")
+                img = self._grab_image(context)
+                if self._is_on_craft_page(context, img):
+                    break
+                print(f"[MaaCraft] 第 {attempt + 1} 次进入未成功，2s 后重试...")
+                time.sleep(2)
+            else:
                 raise RuntimeError("无法进入特勤处制造主页面，请检查游戏画面")
 
         status = self._scan_all_departments(context, img)
@@ -1145,37 +1235,33 @@ class BlackSiteCraftOrchestrator(CustomAction):
         keepalive_interval = int(params.get("keepalive_interval", 180))
         runner_handles_shell_sleep = bool(params.get("runner_handles_shell_sleep", False))
 
-        self.last_sleep_request = None
-        cycle_idx = int(params.get("cycle_idx", 0))
+        cycle_idx = 0
+        consecutive_fail = 0
         while not context.tasker.stopping:
             try:
-                remain_times, stash_full_deps, failed_deps = self._run_one_cycle(context, params, cycle_idx)
-            except SecurityVerifyRequiredError as exc:
-                # 账号触发交易安全验证/冻结时绝不继续重连撞墙，若开启了省时长退出则先退游释放时长再安全停止
-                user_cfg = load_user_config()
-                auto_exit_cloud = self._resolve_bool_setting(params, user_cfg, "auto_exit_cloud_on_wait", True)
-                if loop and auto_exit_cloud and not context.tasker.stopping:
-                    print("[MaaCraft] 正在安全退出云游戏以节省时长，等待人工扫码解锁...")
-                    if self._exit_cloud_game_for_wait(context) and runner_handles_shell_sleep:
-                        self.last_sleep_request = {
-                            "action": "close_shell_and_stop",
-                            "reason": str(exc),
-                            "cycle_idx": cycle_idx,
-                        }
-                return CustomAction.RunResult(success=False)
+                remain_times, stash_full_deps, failed_deps = self._run_one_cycle(
+                    context, params, cycle_idx
+                )
             except Exception as exc:
-                if context.tasker.stopping:
-                    return CustomAction.RunResult(success=True)
-                err_msg = str(exc)
-                print(f"[MaaCraft] ⚠️ 本轮执行异常: {err_msg}")
-                if runner_handles_shell_sleep and loop and not dry_run:
-                    self.last_sleep_request = {
-                        "action": "rebind_shell_and_retry",
-                        "reason": err_msg,
-                        "cycle_idx": cycle_idx,
-                    }
-                    return CustomAction.RunResult(success=True)
-                return CustomAction.RunResult(success=False)
+                # 无人值守：单轮异常（游戏掉线/被踢回大厅/弹窗未处理）不应终止整个循环，
+                # 记录后等一会儿重新开始下一轮。
+                consecutive_fail += 1
+                print(f"[MaaCraft] ⚠️ 本轮执行异常（连续第 {consecutive_fail} 次），60s 后重试: {exc}")
+                cycle_idx += 1
+                if not loop or dry_run:
+                    return CustomAction.RunResult(success=False)
+                if consecutive_fail >= 3:
+                    print(
+                        "[MaaCraft] 连续 3 轮无法自愈（通常是游戏被踢回大厅且嵌套任务恢复失败），"
+                        "结束本次进程并由外层 wrapper 重启，让控制器/云游戏会话重建"
+                    )
+                    return CustomAction.RunResult(success=False)
+                for _ in range(60):
+                    if context.tasker.stopping:
+                        break
+                    time.sleep(1)
+                continue
+            consecutive_fail = 0
             cycle_idx += 1
             if not loop or dry_run:
                 return CustomAction.RunResult(success=True)
