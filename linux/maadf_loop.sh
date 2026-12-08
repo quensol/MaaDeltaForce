@@ -1,0 +1,111 @@
+#!/bin/bash
+# Linux 无人值守主循环（进程级）。
+#
+# 为什么不用 `maa_runner.py --loop`：
+#   项目自带的 loop 在 CustomAction 内部靠 `context.run_task("EnterBlackSiteEntry")`
+#   自己恢复，而这个**嵌套调用在 Linux 上不可靠**（实测反复失败）；顶层调用则稳定
+#   （24–42s 进特勤处）。所以这里把循环搬到进程级：每次迭代都是全新进程，
+#   入口走顶层任务，天然避开该问题；顺带每次都能重建控制器、校正视口。
+#
+# 每轮：
+#   1) 跑一轮收菜+制造（maa_runner.py --task BlackSiteAutoCraftEntry）
+#   2) 读 config/bench_state.json 判断下次该什么时候动
+#   3) 有待办 -> 60s 后继续；都在制造中且等待 >= MAA_EXIT_MIN_WAIT -> 断流省时长后休眠
+#
+# 环境变量：
+#   MAA_EXIT_MIN_WAIT  低于该秒数不断流（默认 600，与 user_config 的 cloud_exit_min_wait 一致）
+#   MAA_WAKE_LEAD      提前多久唤醒（默认 150，与 cloud_wake_lead_seconds 一致）
+#   MAA_VENV           虚拟环境路径
+#
+# 用法：
+#   ./linux/maadf_loop.sh                       # 静态队列模式
+#   ./linux/maadf_loop.sh --profit --level all  # 联机最高时薪（推荐）
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT" || exit 1
+
+LOG_DIR="$ROOT/debug/linux"
+mkdir -p "$LOG_DIR"
+LOCK="$LOG_DIR/maadf_loop.lock"
+
+EXIT_MIN="${MAA_EXIT_MIN_WAIT:-600}"
+WAKE_LEAD="${MAA_WAKE_LEAD:-150}"
+VENV="${MAA_VENV:-$ROOT/.venv-linux}"
+PY="$VENV/bin/python"
+
+if [ ! -x "$PY" ]; then
+  echo "[maadf_loop] 未找到虚拟环境 $VENV"
+  exit 1
+fi
+
+# 单实例：避免 cron 与手动启动叠加成多个 runner
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "[maadf_loop] 已有实例在运行，退出"
+  exit 0
+fi
+
+find "$LOG_DIR" -name 'loop_*.log' -mtime +7 -delete 2>/dev/null || true
+LOG="$LOG_DIR/loop_$(date +%Y%m%d).log"
+log() { echo "[$(date '+%F %T')] $*" | tee -a "$LOG"; }
+
+# 循环参数：默认利润模式；命令行传入则以传入为准
+if [ "$#" -gt 0 ]; then
+  RUNNER_ARGS=("$@")
+else
+  RUNNER_ARGS=(--profit --level all)
+fi
+
+log "启动：maa_runner.py --task BlackSiteAutoCraftEntry ${RUNNER_ARGS[*]}"
+
+while true; do
+  # 云游戏软解/硬解之外的浏览器开销，优先级让给 OCR
+  for p in $(pgrep -f "remote-debugging-port=9222" 2>/dev/null); do
+    renice -n 19 -p "$p" >/dev/null 2>&1 || true
+  done
+
+  log "—— 新一轮 ——"
+  # 先用**顶层任务**确保在特勤处：CustomAction 内部嵌套的 run_task 在 Linux 上不可靠，
+  # 而顶层调用稳定（已在特勤处时会立刻命中 BlackSiteCraftPageReady 快速返回）。
+  "$PY" -X utf8 -u maa_runner.py --task EnterBlackSiteEntry >>"$LOG" 2>&1
+  log "EnterBlackSiteEntry 退出 code=$?"
+
+  "$PY" -X utf8 -u maa_runner.py --task BlackSiteAutoCraftEntry "${RUNNER_ARGS[@]}" >>"$LOG" 2>&1
+  code=$?
+  log "runner 退出 code=$code"
+
+  read -r pending wait_s < <("$PY" "$ROOT/linux/next_wake.py" 2>/dev/null || echo "1 0")
+  pending=${pending:-1}
+  wait_s=${wait_s:-0}
+
+  if [ "$pending" = "1" ]; then
+    log "有工作台可操作（空闲/待领取），60s 后再来一轮"
+    sleep 60
+    continue
+  fi
+
+  if [ "$wait_s" -le 0 ]; then
+    log "剩余时间异常（${wait_s}s），30s 后重试"
+    sleep 30
+    continue
+  fi
+
+  if [ "$wait_s" -ge "$EXIT_MIN" ]; then
+    log "距下次收菜 ${wait_s}s ≥ ${EXIT_MIN}s，自动退出云游戏以节省时长"
+    "$PY" -X utf8 "$ROOT/linux/launch_cloud_linux.py" --stop >>"$LOG" 2>&1 || true
+    sleep_for=$(( wait_s - WAKE_LEAD ))
+    [ "$sleep_for" -lt 30 ] && sleep_for=30
+  else
+    log "距下次收菜 ${wait_s}s < ${EXIT_MIN}s，保持在线等待"
+    sleep_for=$wait_s
+  fi
+
+  log "休眠 ${sleep_for}s（预计 $(date -d "+${sleep_for} seconds" '+%F %T') 唤醒）"
+  slept=0
+  while [ "$slept" -lt "$sleep_for" ]; do
+    sleep 30
+    slept=$(( slept + 30 ))
+  done
+  log "唤醒，重新上线"
+done

@@ -25,3 +25,9 @@ tools/build_cache/
 
 # Local reference clones
 MaaFramework/
+
+# 本地密钥（二级密码等，绝不入库）
+config/local_secrets.yaml
+
+# 二级密码失败计数（本地运行态）
+config/secpwd_guard.json
