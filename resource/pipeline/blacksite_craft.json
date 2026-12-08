@@ -4,6 +4,7 @@
         "action": "DoNothing",
         "timeout": 180000,
         "next": [
+            "[JumpBack]CloudDismissSessionSummary",
             "BlackSiteCraftPageReady",
             "[JumpBack]PopupDismissEscMenu",
             "[JumpBack]PopupDismissEventContinue",
@@ -125,6 +126,12 @@
             320,
             60
         ],
+        "action": "DoNothing"
+    },
+    "BlackSiteManualVerificationRequired": {
+        "recognition": "OCR",
+        "expected": "验证后.*回到游戏|安全验证|扫码.*解锁",
+        "roi": [300, 160, 680, 400],
         "action": "DoNothing"
     },
     "BlackSiteDismissPopupConfirm": {

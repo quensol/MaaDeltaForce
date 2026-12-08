@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import traceback
 import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -48,7 +49,7 @@ class BlackSiteFetchProfitsAction(CustomAction):
         params: dict[str, Any] = {}
         if argv.custom_action_param:
             try:
-                params = json.loads(argv.custom_action_param)
+                params = json.loads(argv.custom_action_param) or {}
             except Exception:
                 params = {}
 
@@ -104,7 +105,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
         return img
 
     def _click(self, context: Context, x: int, y: int, post_delay_ms: int = 250) -> None:
-        context.run_action(
+        result = context.run_action(
             "BlackSiteClickAt",
             pipeline_override={
                 "BlackSiteClickAt": {
@@ -113,6 +114,8 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 }
             },
         )
+        if not result or not result.success:
+            raise RuntimeError(f"点击失败: ({x}, {y})")
 
     def _hover(self, context: Context, x: int, y: int) -> None:
         context.run_action(
@@ -231,6 +234,22 @@ class BlackSiteCraftOrchestrator(CustomAction):
             return True
         return False
 
+    def _dismiss_popup_confirm(self, context: Context, image: np.ndarray) -> bool:
+        self._raise_if_verification_required(context, image)
+        confirm = context.run_recognition("BlackSiteDismissPopupConfirm", image)
+        if not (confirm and confirm.hit and confirm.box is not None):
+            return False
+        # run_action does not run recognition; pass the detected button rectangle.
+        result = context.run_action("BlackSiteDismissPopupConfirm", box=confirm.box)
+        if not result or not result.success:
+            raise RuntimeError("提示弹窗确认按钮点击失败")
+        return True
+
+    def _raise_if_verification_required(self, context: Context, image: np.ndarray) -> None:
+        verification = context.run_recognition("BlackSiteManualVerificationRequired", image)
+        if verification and verification.hit:
+            raise RuntimeError("游戏要求安全验证，请在云游戏窗口中手动完成扫码验证后再启动任务")
+
     def _execute_selected_item_craft(
         self,
         context: Context,
@@ -290,6 +309,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
                 # 买完后复检详情页按钮状态
                 img = self._grab_image(context)
+                if self._dismiss_popup_confirm(context, img):
+                    time.sleep(0.5)
+                    img = self._grab_image(context)
                 # 如果补齐弹窗依然开着（比如涨价/部分缺货），继续尝试或退出
                 still_modal = context.run_recognition("BlackSiteBuyModalTitle", img)
                 if still_modal and still_modal.hit:
@@ -308,6 +330,13 @@ class BlackSiteCraftOrchestrator(CustomAction):
         if "生产" in btn_text or "制造" in btn_text:
             print(f"[MaaCraft] 材料已齐，点击 {btn_text!r} ({click_xy}) 开始制造 {target}")
             self._click(context, click_xy[0], click_xy[1], post_delay_ms=2500)
+            dash_img = self._ensure_back_on_craft_page(context)
+            if not self._is_on_craft_page(context, dash_img):
+                raise RuntimeError(f"{target} 点击生产后无法确认制造台状态")
+            state, raw = self._scan_department_status(context, dash_img, dep)
+            if state < 0:
+                print(f"[MaaCraft] {target} 点击生产后未检测到制造倒计时 ({raw})，保留队列")
+                return False
             if consume_config:
                 consume_queue_item(dep)
             return True
@@ -512,6 +541,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
             img = self._grab_image(context)
             if self._is_on_craft_page(context, img):
                 return img
+            self._raise_if_verification_required(context, img)
             if allow_enter and self._is_outside_blacksite(context, img):
                 print("[MaaCraft] 检测到已不在特勤处内（大厅/ESC菜单），调用 EnterBlackSiteEntry 自动返回...")
                 context.run_task("EnterBlackSiteEntry")
@@ -519,9 +549,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 if self._is_on_craft_page(context, img):
                     return img
                 continue
-            confirm = context.run_recognition("BlackSiteDismissPopupConfirm", img)
-            if confirm and confirm.hit:
-                context.run_action("BlackSiteDismissPopupConfirm")
+            if self._dismiss_popup_confirm(context, img):
                 time.sleep(0.5)
                 continue
             self._press_esc(context)
@@ -760,9 +788,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
         img = self._grab_image(context)
         if not self._is_on_craft_page(context, img):
+            self._raise_if_verification_required(context, img)
             if dry_run:
-                print("[MaaCraft] 当前不在特勤处制造主页面（dry_run 模式不自动跳转）")
-                return [], set(), set()
+                raise RuntimeError("当前不在特勤处制造主页面（dry_run 模式不自动跳转）")
             print("[MaaCraft] 当前不在特勤处制造主页面，尝试自动进入...")
             context.run_task("EnterBlackSiteEntry")
             img = self._grab_image(context)
@@ -793,6 +821,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
         stash_full_deps: set[str] = set()
         failed_deps: set[str] = set()
+        navigation_failed_deps: set[str] = set()
         for dep in DEPARTMENTS:
             if context.tasker.stopping:
                 break
@@ -825,6 +854,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
                         f"{target} ({meta})"
                     )
                     if not self._enter_department_list(context, dep, click_pt):
+                        navigation_failed_deps.add(dep)
                         break
                     ok = self._craft_in_list(
                         context,
@@ -841,6 +871,8 @@ class BlackSiteCraftOrchestrator(CustomAction):
                     failed_deps.add(dep)
 
         final_img = self._ensure_back_on_craft_page(context)
+        if not self._is_on_craft_page(context, final_img):
+            raise RuntimeError("本轮结束后无法返回特勤处主页面，停止读取制造台状态")
         final_status = self._scan_all_departments(context, final_img)
         self._save_bench_state(final_status, stash_full_deps=stash_full_deps)
         remain_times: list[int] = []
@@ -854,6 +886,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
             if state == -2:
                 if dep in failed_deps:
                     print(f"  - {label}({dep:<7}): 空闲中（本轮候选均未成功，已跳过立即重试）")
+                    if dep in navigation_failed_deps:
+                        # A missed navigation click must not idle this bench for hours.
+                        remain_times.append(30)
                 else:
                     if candidates_map[dep]:
                         remain_times.append(0)
@@ -862,6 +897,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 remain_times.append(0)
                 print(f"  - {label}({dep:<7}): 已完成")
             else:
+                failed_deps.discard(dep)
                 self._clear_stash_alert_if_resolved(dep)
                 remain_times.append(state)
                 print(
@@ -892,6 +928,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
                     print(f"[MaaCraft] 保活悬停失败（忽略）: {exc}")
 
     def _is_cloud_exited(self, context: Context, image: np.ndarray) -> bool:
+        summary = context.run_recognition("CloudSessionSummaryTitle", image)
+        if summary and summary.hit:
+            return False
         reco = context.run_recognition("CloudExitAlreadyExited", image)
         return bool(reco and reco.hit)
 
@@ -931,10 +970,19 @@ class BlackSiteCraftOrchestrator(CustomAction):
     # ---------- MaaFramework CustomAction 入口 ----------
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        try:
+            return self._run(context, argv)
+        except Exception as exc:
+            # Exceptions must not escape a ctypes callback: its return value is undefined.
+            print(f"[MaaCraft] 任务失败: {exc}")
+            traceback.print_exc()
+            return CustomAction.RunResult(success=False)
+
+    def _run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
         params: dict[str, Any] = {}
         if argv.custom_action_param:
             try:
-                params = json.loads(argv.custom_action_param)
+                params = json.loads(argv.custom_action_param) or {}
             except Exception:
                 params = {}
 
@@ -979,6 +1027,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 wait_sec = stash_full_retry
             else:
                 wait_sec = 60
+
+            if stash_full_deps or failed_deps:
+                wait_sec = min(wait_sec, stash_full_retry)
 
             if auto_exit_cloud and wait_sec >= exit_min_wait and not context.tasker.stopping:
                 print(

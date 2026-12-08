@@ -4,6 +4,7 @@ import argparse
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -90,6 +91,32 @@ def build_command(args: argparse.Namespace) -> list[str]:
     return cmd
 
 
+def find_shell_window(title: str) -> int | None:
+    import win32gui
+
+    matches: list[int] = []
+
+    def visit(hwnd: int, _param: object) -> None:
+        if win32gui.GetClassName(hwnd) == "MaaEnd.CloudShell" and win32gui.GetWindowText(hwnd) == title:
+            matches.append(hwnd)
+
+    win32gui.EnumWindows(visit, None)
+    return matches[0] if matches else None
+
+
+def wait_for_shell_window(proc: subprocess.Popen, title: str, timeout: float = 25.0) -> int:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        hwnd = find_shell_window(title)
+        if hwnd is not None:
+            return hwnd
+        code = proc.poll()
+        if code is not None:
+            raise RuntimeError(f"云游戏外壳在窗口就绪前退出 (exit={code})，请检查 WebView2 Runtime 是否安装完整")
+        time.sleep(0.25)
+    raise RuntimeError("云游戏外壳进程已启动，但 25 秒内未找到窗口，请检查 WebView2 Runtime 和安全软件拦截记录")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="启动 DeltaForceSS 云游戏套壳浏览器（支持 prod / dev 环境隔离）")
     parser.add_argument("--env", choices=["prod", "dev"], default="prod", help="运行环境：prod=生产(无调试端口), dev=开发(开启 CDP 9229 + 独立缓存)")
@@ -108,13 +135,27 @@ def main() -> int:
     parser.add_argument("--debug-port", type=int, default=None, help="覆盖远程调试端口（prod 默认 0，dev 默认 9229）")
     parser.add_argument("--devtools", action="store_true", help="启动时打开 DevTools")
     parser.add_argument("--wait", action="store_true", help="阻塞等待外壳窗口关闭后再退出")
+    parser.add_argument("--reuse-existing", action="store_true", help="复用当前环境已打开的默认外壳窗口")
     args = parser.parse_args()
 
     cmd = build_command(args)
+    title = args.title or ENV_PROFILES[args.env]["title"]
+    existing = find_shell_window(title) if args.reuse_existing else None
+    if existing is not None:
+        print(f"[{args.env.upper()}] 已复用云游戏外壳窗口 (HWND={existing})")
+        if args.wait:
+            while find_shell_window(title) is not None:
+                time.sleep(0.25)
+        return 0
     print(f"[{args.env.upper()}] 启动命令:", subprocess.list2cmdline(cmd))
 
     proc = subprocess.Popen(cmd, cwd=str(SHELL_DIR))
-    print(f"[{args.env.upper()}] 已启动套壳浏览器 (PID={proc.pid})")
+    try:
+        hwnd = wait_for_shell_window(proc, title)
+    except RuntimeError as exc:
+        print(f"[{args.env.upper()}] 启动失败: {exc}", file=sys.stderr)
+        return 1
+    print(f"[{args.env.upper()}] 云游戏外壳窗口已就绪 (PID={proc.pid}, HWND={hwnd})")
 
     if args.wait:
         return proc.wait()

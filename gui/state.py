@@ -447,6 +447,7 @@ class AppState(QObject):
         self.benches: dict[str, BenchState] = {dep: BenchState(dep=dep) for dep in DEPARTMENTS}
 
         self._runner_proc: QProcess | None = None
+        self._shell_launch_proc: QProcess | None = None
         self._current_task_label: str = ""
         self._stdout_buf: bytes = b""
         self._last_capture_mtime: float = 0.0
@@ -624,24 +625,48 @@ class AppState(QObject):
     # ---------- 云游戏外壳与截图 ----------
 
     def launch_cloud_shell(self, env_name: str | None = None) -> None:
+        if self._shell_launch_proc is not None:
+            return
         env = "prod" if self.is_release_mode else (env_name or str(self.gui_settings.get("env", "prod")))
-        cmd = [_resolve_python_exe(), "-X", "utf8", str(PROJECT_ROOT / "launch_cloud_shell.py"), "--env", env]
-        try:
-            subprocess.Popen(
-                cmd,
-                cwd=str(PROJECT_ROOT),
-                env=_utf8_subprocess_env(),
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            tag = "" if self.is_release_mode else f" ({env.upper()})"
-            self.log_received.emit(f"[GUI] 已启动云游戏外壳{tag}")
-            self.toast_requested.emit(
-                "success",
-                f"已启动云游戏外壳{tag}",
-                "浏览器窗口正在打开，如已登录可直接点击自动进特勤处或启动挂机",
-            )
-        except Exception as exc:
-            self.toast_requested.emit("error", "启动外壳失败", str(exc))
+        proc = QProcess(self)
+        proc.setWorkingDirectory(str(PROJECT_ROOT))
+        proc.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
+        qenv = QProcessEnvironment.systemEnvironment()
+        qenv.insert("PYTHONUTF8", "1")
+        qenv.insert("PYTHONIOENCODING", "utf-8")
+        proc.setProcessEnvironment(qenv)
+        self._shell_launch_proc = proc
+        proc.finished.connect(self._on_shell_launch_finished)
+        proc.errorOccurred.connect(self._on_shell_launch_error)
+        self.log_received.emit("[GUI] 正在启动云游戏外壳，等待窗口就绪...")
+        proc.start(_resolve_python_exe(), [
+            "-X", "utf8", "-u", str(PROJECT_ROOT / "launch_cloud_shell.py"),
+            "--env", env, "--reuse-existing",
+        ])
+
+    def _on_shell_launch_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
+        proc = self._shell_launch_proc
+        if proc is None:
+            return
+        output = _decode_bytes_line(bytes(proc.readAllStandardOutput())).strip()
+        self._shell_launch_proc = None
+        proc.deleteLater()
+        if exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit:
+            self.log_received.emit("[GUI] 云游戏外壳窗口已就绪")
+            self.toast_requested.emit("success", "云游戏外壳窗口已就绪", "如已登录，可启动任务")
+        else:
+            message = output or f"外壳启动进程退出 (exit={exit_code})"
+            self.log_received.emit(f"[GUI] 启动外壳失败: {message}")
+            self.toast_requested.emit("error", "启动外壳失败", message)
+
+    def _on_shell_launch_error(self, error: QProcess.ProcessError) -> None:
+        if error != QProcess.ProcessError.FailedToStart or self._shell_launch_proc is None:
+            return
+        message = self._shell_launch_proc.errorString()
+        self._shell_launch_proc.deleteLater()
+        self._shell_launch_proc = None
+        self.log_received.emit(f"[GUI] 启动外壳失败: {message}")
+        self.toast_requested.emit("error", "启动外壳失败", message)
 
     def set_window_visible(self, visible: bool) -> None:
         self._window_visible = bool(visible)

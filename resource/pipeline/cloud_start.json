@@ -5,6 +5,7 @@
         "timeout": 180000,
         "rate_limit": 1500,
         "next": [
+            "[JumpBack]CloudDismissSessionSummary",
             "BlackSiteCraftPageReady",
             "CloudGameLobbyReady",
             "[JumpBack]PopupDismissEventContinue",
@@ -32,6 +33,25 @@
         ],
         "action": "DoNothing",
         "post_delay": 3000
+    },
+    "CloudSessionSummaryTitle": {
+        "recognition": "OCR",
+        "expected": "完成游戏|本次体验",
+        "roi": [240, 120, 800, 480],
+        "action": "DoNothing"
+    },
+    "CloudSessionSummaryButton": {
+        "recognition": "OCR",
+        "expected": "^(确定|完成|关闭|知道了|返回|返回首页|返回主页|再玩一次|重新开始)$",
+        "roi": [240, 300, 800, 360],
+        "action": "DoNothing"
+    },
+    "CloudDismissSessionSummary": {
+        "recognition": "And",
+        "all_of": ["CloudSessionSummaryTitle", "CloudSessionSummaryButton"],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 1200
     },
     "LauncherSidebarAnchor": {
         "recognition": "OCR",
@@ -158,6 +178,7 @@
         "timeout": 60000,
         "rate_limit": 800,
         "next": [
+            "[JumpBack]CloudDismissSessionSummary",
             "CloudExitAlreadyExited",
             "[JumpBack]CloudExitConfirmModal",
             "[JumpBack]CloudExitSidebarClickExit",

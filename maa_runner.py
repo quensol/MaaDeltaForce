@@ -132,6 +132,7 @@ def _launch_cloud_shell_process(env_name: str, debug_port: int | None = None) ->
         str(PROJECT_ROOT / "launch_cloud_shell.py"),
         "--env",
         env_name,
+        "--reuse-existing",
     ]
     if debug_port is not None:
         cmd.extend(["--debug-port", str(debug_port)])

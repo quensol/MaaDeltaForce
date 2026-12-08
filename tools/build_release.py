@@ -210,7 +210,18 @@ def setup_embedded_runtime(stage_dir: Path, embed_zip: Path, index_url: str) -> 
         for dll in pywin32_sys.glob("*.dll"):
             shutil.copy2(dll, runtime_dir / dll.name)
 
+    bundle_msvc_runtime(runtime_dir)
     return runtime_dir
+
+
+def bundle_msvc_runtime(runtime_dir: Path) -> None:
+    """Bundle app-local C++ runtime DLLs for runner processes that never import Qt."""
+    qt_dir = runtime_dir / "Lib" / "site-packages" / "PySide6"
+    if not (qt_dir / "msvcp140.dll").is_file():
+        raise FileNotFoundError(f"PySide6 发布依赖缺少 msvcp140.dll: {qt_dir}")
+    for pattern in ("msvcp140*.dll", "concrt140.dll"):
+        for dll in sorted(qt_dir.glob(pattern)):
+            shutil.copy2(dll, runtime_dir / dll.name)
 
 
 def prune_runtime(runtime_dir: Path) -> None:

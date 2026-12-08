@@ -4,7 +4,8 @@
 # - 仅保留运行时必需的核心依赖（不含旧版 Tesseract / dxcam / pyautogui / keyboard）
 
 maafw==5.16.1
-opencv-python>=4.10.0
+# 图像处理无需 OpenCV GUI，避免 Windows Server 缺少 Media Foundation 时导入失败。
+opencv-python-headless>=4.10.0
 numpy>=2.0.0
 PyYAML>=6.0.2
 ruamel.yaml>=0.18.6
