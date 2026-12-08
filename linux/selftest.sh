@@ -1,8 +1,14 @@
 #!/bin/bash
 # 静态体检：语法 / JSON / 坐标换算 / 脚本可执行 / 依赖完整性
 set -u
-cd "$HOME/MaaDeltaForce" || exit 1
-PY=./.venv-linux/bin/python
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT" || exit 1
+VENV="${MAA_VENV:-$ROOT/.venv-linux}"
+PY="$VENV/bin/python"
+if [ ! -x "$PY" ]; then
+  PY="$(command -v python3 || echo python3)"
+  echo "⚠️ 未找到 $VENV，改用系统 python3（依赖检查可能失败）"
+fi
 fail=0
 
 echo "=== 1) Python 语法 ==="

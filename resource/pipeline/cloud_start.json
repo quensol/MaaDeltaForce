@@ -7,6 +7,8 @@
         "next": [
             "BlackSiteCraftPageReady",
             "CloudGameLobbyReady",
+            "[JumpBack]EscRoomSideMenu",
+            "[JumpBack]CloudKickedCloseWindow",
             "[JumpBack]PopupDismissObservationNotice",
             "[JumpBack]ReadyRoomPressTab",
             "[JumpBack]PopupDismissEventContinue",

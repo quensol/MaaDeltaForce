@@ -2,12 +2,13 @@
 # 安装：python3 -m venv .venv-linux && .venv-linux/bin/pip install -r requirements-linux.txt
 
 maafw==5.16.1
-opencv-python-headless>=4.10.0
 numpy>=2.0.0
 PyYAML>=6.0.2
 ruamel.yaml>=0.18.6
 rapidfuzz>=3.9.0
 websocket-client>=1.8.0
+# 与 v1.0.3 起的主项目一致：图像解码改用 Pillow（不再依赖 opencv）
+Pillow>=10.4.0
 # moligod.com 行情快照是 AES-256-GCM 加密的；Windows 版回退用 bcrypt.dll，
 # Linux 没有该 DLL，必须装 cryptography（或 pycryptodome）
 cryptography>=42.0.0

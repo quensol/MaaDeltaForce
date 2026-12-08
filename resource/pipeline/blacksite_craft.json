@@ -5,6 +5,8 @@
         "timeout": 180000,
         "next": [
             "BlackSiteCraftPageReady",
+            "[JumpBack]EscRoomSideMenu",
+            "[JumpBack]CloudKickedCloseWindow",
             "[JumpBack]PopupDismissEscMenu",
             "[JumpBack]PopupDismissObservationNotice",
             "[JumpBack]ReadyRoomPressTab",
@@ -218,12 +220,12 @@
     },
     "BlackSiteScanPrice": {
         "recognition": "OCR",
-        "expected": "[\\d,]+",
+        "expected": "[\\d,]{2,}",
         "roi": [
-            530,
-            470,
-            220,
-            60
+            380,
+            430,
+            520,
+            140
         ],
         "action": "DoNothing"
     },
