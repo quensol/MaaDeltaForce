@@ -4,6 +4,7 @@
         "action": "DoNothing",
         "timeout": 180000,
         "next": [
+            "[JumpBack]PopupDismissAntiCheatNotice",
             "BlackSiteCraftPageReady",
             "[JumpBack]PopupDismissEscMenu",
             "[JumpBack]PopupDismissObservationNotice",
