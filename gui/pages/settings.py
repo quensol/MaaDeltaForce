@@ -157,6 +157,18 @@ class SettingsPage(ScrollArea):
         grp_notify.addSettingCard(c_wh)
         self._cards.append(c_wh)
 
+        c_wh_kw = SettingsRowCard(
+            "Webhook 自定义关键词（可选）",
+            "钉钉 / 飞书机器人若开启「自定义关键词」安全设置，请在此填写；推送时会自动附加到消息中",
+            container,
+        )
+        self.edit_webhook_keyword = LineEdit(c_wh_kw)
+        self.edit_webhook_keyword.setPlaceholderText("例如：三角洲 / 告警（未开启关键词校验可留空）")
+        self.edit_webhook_keyword.setMinimumWidth(320)
+        c_wh_kw.add_control(self.edit_webhook_keyword)
+        grp_notify.addSettingCard(c_wh_kw)
+        self._cards.append(c_wh_kw)
+
         layout.addWidget(grp_notify)
 
         # === Group 3: Appearance, Tray & Update ===
@@ -259,6 +271,7 @@ class SettingsPage(ScrollArea):
             self.spin_keepalive.setValue(int(ucfg.get("cloud_keepalive_interval") or 180))
             self.spin_retry.setValue(int(ucfg.get("stash_full_retry_interval") or 1800))
             self.edit_webhook.setText(str(ucfg.get("notify_webhook_url") or ""))
+            self.edit_webhook_keyword.setText(str(ucfg.get("notify_webhook_keyword") or ""))
         finally:
             self._loading = False
 
@@ -272,7 +285,11 @@ class SettingsPage(ScrollArea):
         self.spin_retry.valueChanged.connect(self._schedule_user_cfg_save)
         self.edit_webhook.textChanged.connect(self._schedule_user_cfg_save)
         self.edit_webhook.editingFinished.connect(self._flush_user_config)
-        self.btn_test_wh.clicked.connect(lambda: self.state.test_webhook(self.edit_webhook.text()))
+        self.edit_webhook_keyword.textChanged.connect(self._schedule_user_cfg_save)
+        self.edit_webhook_keyword.editingFinished.connect(self._flush_user_config)
+        self.btn_test_wh.clicked.connect(
+            lambda: self.state.test_webhook(self.edit_webhook.text(), self.edit_webhook_keyword.text())
+        )
 
         self.combo_theme.currentIndexChanged.connect(self._on_theme_selected)
         self.combo_close_action.currentIndexChanged.connect(self._on_close_action_selected)
@@ -346,6 +363,7 @@ class SettingsPage(ScrollArea):
                 "cloud_keepalive_interval": int(self.spin_keepalive.value()),
                 "stash_full_retry_interval": int(self.spin_retry.value()),
                 "notify_webhook_url": self.edit_webhook.text().strip(),
+                "notify_webhook_keyword": self.edit_webhook_keyword.text().strip(),
             }
         )
         self._mark_saved()

@@ -117,9 +117,13 @@ def consume_queue_item(department: str, path: Path = USER_CONFIG_PATH) -> None:
         if isinstance(ucfg[key], list) and not ucfg[key]:
             ucfg[key] = None
         elif isinstance(ucfg[key], CommentedSeq):
-            for item in ucfg[key]:
-                if isinstance(item, list):
+            for idx, item in enumerate(ucfg[key]):
+                if isinstance(item, CommentedSeq):
                     item.fa.set_flow_style()
+                elif isinstance(item, list):
+                    row = CommentedSeq(item)
+                    row.fa.set_flow_style()
+                    ucfg[key][idx] = row
 
     with path.open("w", encoding="utf-8") as f:
         ryaml.dump(ucfg, f)

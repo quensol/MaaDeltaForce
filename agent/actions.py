@@ -5,7 +5,6 @@ import os
 import re
 import time
 import traceback
-import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -29,6 +28,7 @@ from agent.craft_service import (
     parse_remain_seconds,
     resolve_wait_list,
 )
+from agent.notify_service import send_webhook_notification
 from agent.profit_service import (
     DEFAULT_EXCLUDE_NAMES,
     add_persisted_exclude,
@@ -562,7 +562,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
             raise RuntimeError("提示弹窗确认按钮点击失败")
         return True
 
-    def _notify_security_verify(self, reason: str, webhook_url: str = "") -> None:
+    def _notify_security_verify(
+        self, reason: str, webhook_url: str = "", webhook_keyword: str = ""
+    ) -> None:
         msg = (
             f"[账号安全验证告警] 交易处购买触发安全验证（{reason}），"
             "已立即中止本轮购买避免加重风控，请打开云游戏窗口扫码解锁后再继续。"
@@ -580,24 +582,13 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
         if webhook_url:
             try:
-                body = json.dumps(
-                    {
-                        "msg_type": "text",
-                        "msgtype": "text",
-                        "title": "三角洲账号安全验证提醒",
-                        "content": {"text": msg},
-                        "text": {"content": msg},
-                    },
-                    ensure_ascii=False,
-                ).encode("utf-8")
-                req = urllib.request.Request(
+                send_webhook_notification(
                     webhook_url,
-                    data=body,
-                    headers={"Content-Type": "application/json; charset=utf-8"},
-                    method="POST",
+                    "三角洲账号安全验证提醒",
+                    msg,
+                    keyword=webhook_keyword,
+                    timeout=5.0,
                 )
-                with urllib.request.urlopen(req, timeout=5):
-                    pass
                 print("[MaaCraft] 已发送安全验证 Webhook 告警通知")
             except Exception as exc:
                 print(f"[MaaCraft] 发送安全验证 Webhook 失败（忽略）: {exc}")
@@ -678,7 +669,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
         print(f"[MaaCraft] ⚠️ 多次点击仍未能进入 {label} 列表页{diag_info}")
         return False
 
-    def _notify_stash_full(self, dep: str, reason: str, webhook_url: str = "") -> None:
+    def _notify_stash_full(
+        self, dep: str, reason: str, webhook_url: str = "", webhook_keyword: str = ""
+    ) -> None:
         label = DEPARTMENT_LABELS[dep]
         msg = f"[特勤处满仓告警] {label}({dep}) 产物无法领取（{reason}），已跳过该部门，其余部门继续运行，请上线清理仓库。"
         print(f"[MaaCraft] ⚠️ {msg}")
@@ -727,24 +720,13 @@ class BlackSiteCraftOrchestrator(CustomAction):
         # 3. 可选 Webhook 推送（兼容飞书/钉钉/通用 JSON Webhook）
         if webhook_url:
             try:
-                body = json.dumps(
-                    {
-                        "msg_type": "text",
-                        "msgtype": "text",
-                        "title": "三角洲特勤处满仓提醒",
-                        "content": {"text": msg},
-                        "text": {"content": msg},
-                    },
-                    ensure_ascii=False,
-                ).encode("utf-8")
-                req = urllib.request.Request(
+                send_webhook_notification(
                     webhook_url,
-                    data=body,
-                    headers={"Content-Type": "application/json; charset=utf-8"},
-                    method="POST",
+                    "三角洲特勤处满仓提醒",
+                    msg,
+                    keyword=webhook_keyword,
+                    timeout=5.0,
                 )
-                with urllib.request.urlopen(req, timeout=5):
-                    pass
                 print("[MaaCraft] 已发送满仓 Webhook 通知")
             except Exception as exc:
                 print(f"[MaaCraft] 发送满仓 Webhook 失败（忽略）: {exc}")
@@ -767,7 +749,12 @@ class BlackSiteCraftOrchestrator(CustomAction):
             pass
 
     def _claim_completed_department(
-        self, context: Context, dep: str, click_pt: list[int], webhook_url: str = ""
+        self,
+        context: Context,
+        dep: str,
+        click_pt: list[int],
+        webhook_url: str = "",
+        webhook_keyword: str = "",
     ) -> tuple[bool, str]:
         """
         安全领取已完成部门产物，带瞬时顶部 Toast 检测与主界面状态双保险复核：
@@ -783,7 +770,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
         img_fast = self._grab_image(context)
         full_hint = self._check_stash_full(context, img_fast)
         if full_hint:
-            self._notify_stash_full(dep, full_hint, webhook_url=webhook_url)
+            self._notify_stash_full(dep, full_hint, webhook_url=webhook_url, webhook_keyword=webhook_keyword)
             return False, full_hint
 
         # 若仍留在主页面再快速补查一帧（防止网络延迟导致 Toast 稍晚弹出）
@@ -792,7 +779,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
             img_mid = self._grab_image(context)
             full_hint = self._check_stash_full(context, img_mid)
             if full_hint:
-                self._notify_stash_full(dep, full_hint, webhook_url=webhook_url)
+                self._notify_stash_full(dep, full_hint, webhook_url=webhook_url, webhook_keyword=webhook_keyword)
                 return False, full_hint
             img_after_click = img_mid
         else:
@@ -817,7 +804,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
             return True, ""
 
         reason = full_hint or f"领取后仍未变为空闲（{raw_info}，疑似仓库空间不足）"
-        self._notify_stash_full(dep, reason, webhook_url=webhook_url)
+        self._notify_stash_full(dep, reason, webhook_url=webhook_url, webhook_keyword=webhook_keyword)
         return False, reason
 
     def _save_bench_state(
@@ -880,6 +867,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
         user_cfg = load_user_config()
         webhook_url = str(params.get("notify_webhook_url") or user_cfg.get("notify_webhook_url") or "").strip()
+        webhook_keyword = str(
+            params.get("notify_webhook_keyword") or user_cfg.get("notify_webhook_keyword") or ""
+        ).strip()
 
         candidates_map, consume_config = self._resolve_department_candidates(
             use_profit_plan=use_profit_plan,
@@ -894,7 +884,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
         if not self._is_on_craft_page(context, img):
             sec_hint = self._check_security_verify(context, img)
             if sec_hint:
-                self._notify_security_verify(sec_hint, webhook_url=webhook_url)
+                self._notify_security_verify(sec_hint, webhook_url=webhook_url, webhook_keyword=webhook_keyword)
                 raise SecurityVerifyRequiredError(sec_hint)
             if dry_run:
                 raise RuntimeError("当前不在特勤处制造主页面（dry_run 模式不自动跳转）")
@@ -950,7 +940,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 break
 
             if state == -1:
-                claimed_ok, _ = self._claim_completed_department(context, dep, click_pt, webhook_url=webhook_url)
+                claimed_ok, _ = self._claim_completed_department(
+                    context, dep, click_pt, webhook_url=webhook_url, webhook_keyword=webhook_keyword
+                )
                 if claimed_ok:
                     state = -2
                     live_status[dep] = (-2, "claimed")
@@ -992,7 +984,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
                             consume_config=consume_config,
                         )
                     except SecurityVerifyRequiredError as exc:
-                        self._notify_security_verify(str(exc), webhook_url=webhook_url)
+                        self._notify_security_verify(
+                            str(exc), webhook_url=webhook_url, webhook_keyword=webhook_keyword
+                        )
                         try:
                             self._press_esc(context)
                         except Exception:

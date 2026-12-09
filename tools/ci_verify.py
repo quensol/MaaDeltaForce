@@ -51,6 +51,7 @@ def run_ci_checks() -> int:
     ucfg = load_user_config()
     assert set(cfg["departments"].keys()) == {"tech", "work", "medical", "armor"}
     assert "auto_exit_cloud_on_wait" in ucfg
+    assert "notify_webhook_keyword" in ucfg
 
     assert clean_recipe_name(".45 ACP Super\u200b") == ".45 ACP Super"
     assert best_match_item(".45 ACP Super", [".45 ACP Super\u200b"])[1] == 100.0

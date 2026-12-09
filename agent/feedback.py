@@ -76,7 +76,7 @@ _RE_WEBHOOK_URL = re.compile(
 _RE_SECRET_PARAM = re.compile(
     r"(?i)\b(access_token|token|secret|apikey|api_key|password|passwd|cookie|authorization|sig|key)=([^&\s\"'<>]+)"
 )
-_RE_YAML_WEBHOOK = re.compile(r"(?im)^(\s*notify_webhook_url\s*:\s*)(.+)$")
+_RE_YAML_WEBHOOK = re.compile(r"(?im)^(\s*notify_webhook_(?:url|keyword)\s*:\s*)(.+)$")
 _RE_GAME_CHAT = re.compile(r"\[(?:世界|私聊|队伍|好友|公屏)\][^\"'\r\n]{1,80}")
 _RE_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 
