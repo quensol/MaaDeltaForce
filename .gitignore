@@ -31,3 +31,7 @@ config/local_secrets.yaml
 
 # 二级密码失败计数（本地运行态）
 config/secpwd_guard.json
+
+# 云游戏时长台账（本地运行态）
+config/cloud_time.csv
+config/cloud_time_alert.json
