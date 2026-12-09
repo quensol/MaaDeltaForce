@@ -396,8 +396,11 @@ def copy_project_files(stage_dir: Path, version: str) -> None:
         text = ucfg_src.read_text(encoding="utf-8")
         lines = []
         for line in text.splitlines():
-            if line.strip().startswith("notify_webhook_url:"):
+            stripped = line.strip()
+            if stripped.startswith("notify_webhook_url:"):
                 lines.append('notify_webhook_url: ""')
+            elif stripped.startswith("notify_webhook_keyword:"):
+                lines.append('notify_webhook_keyword: ""')
             else:
                 lines.append(line)
         (stage_dir / "user_config.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")

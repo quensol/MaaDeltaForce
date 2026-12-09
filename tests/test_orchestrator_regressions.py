@@ -241,6 +241,46 @@ class OrchestratorRegressionTests(unittest.TestCase):
         self.assertEqual(snapshots[0][1]["work"], snapshots[1][1]["work"])
         self.assertEqual(snapshots[1][1]["work"], snapshots[2][1]["work"])
 
+    def test_webhook_notifications_forward_custom_keyword(self) -> None:
+        statuses = {
+            "tech": (3600, "timer"),
+            "work": (3600, "timer"),
+            "medical": (3600, "timer"),
+            "armor": (3600, "timer"),
+        }
+        self.action._resolve_department_candidates = Mock(return_value=({d: [] for d in statuses}, True))
+        self.action._grab_image = Mock(return_value=object())
+        self.action._is_on_craft_page = Mock(return_value=False)
+        self.action._check_security_verify = Mock(return_value="G.T.I. SECURITY")
+
+        with (
+            patch(
+                "agent.actions.load_user_config",
+                return_value={
+                    "notify_webhook_url": "https://oapi.dingtalk.com/robot/send?access_token=test",
+                    "notify_webhook_keyword": "三角洲",
+                },
+            ),
+            patch("agent.actions.send_webhook_notification") as send_mock,
+        ):
+            with self.assertRaises(Exception):
+                self.action._run_one_cycle(self.context, {}, 0)
+
+        send_mock.assert_called_once()
+        args, kwargs = send_mock.call_args
+        self.assertEqual(args[0], "https://oapi.dingtalk.com/robot/send?access_token=test")
+        self.assertEqual(kwargs.get("keyword"), "三角洲")
+
+        with patch("agent.actions.send_webhook_notification") as stash_mock:
+            self.action._notify_stash_full(
+                "work",
+                "仓库空间不足",
+                webhook_url="https://oapi.dingtalk.com/robot/send?access_token=test",
+                webhook_keyword="三角洲",
+            )
+        stash_mock.assert_called_once()
+        self.assertEqual(stash_mock.call_args.kwargs.get("keyword"), "三角洲")
+
 
 if __name__ == "__main__":
     unittest.main()

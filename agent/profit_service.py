@@ -169,16 +169,16 @@ def sync_plan_to_user_config(plan: dict[str, Any], path: Path = USER_CONFIG_PATH
     ryaml.width = 120
 
     with path.open("r", encoding="utf-8") as f:
-        ucfg = ryaml.load(f)
+        ucfg = ryaml.load(f) or {}
 
     deps = plan.get("departments") or {}
     for dep in DEPARTMENTS:
         cands = deps.get(dep) or []
         if cands:
-            top_name = cands[0]["game_name"]
-            seq = CommentedSeq([[top_name, -1]])
-            seq[0].fa.set_flow_style()
-            ucfg[dep] = seq
+            top_name = str(cands[0]["game_name"])
+            row = CommentedSeq([top_name, -1])
+            row.fa.set_flow_style()
+            ucfg[dep] = CommentedSeq([row])
 
     with path.open("w", encoding="utf-8") as f:
         ryaml.dump(ucfg, f)

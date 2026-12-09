@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 import time
-import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +26,7 @@ from agent.craft_service import (
     load_static_config,
     load_user_config,
 )
+from agent.notify_service import send_webhook_notification
 from agent.profit_service import (
     PROFIT_EXCLUDE_PATH,
     PROFIT_PLAN_PATH,
@@ -442,9 +442,12 @@ class CaptureWorker(QThread):
 class WebhookTestWorker(QThread):
     done = Signal(bool, str)
 
-    def __init__(self, webhook_url: str, parent: QObject | None = None) -> None:
+    def __init__(
+        self, webhook_url: str, webhook_keyword: str = "", parent: QObject | None = None
+    ) -> None:
         super().__init__(parent)
         self.webhook_url = webhook_url.strip()
+        self.webhook_keyword = webhook_keyword.strip()
 
     def run(self) -> None:
         if not self.webhook_url:
@@ -452,24 +455,13 @@ class WebhookTestWorker(QThread):
             return
         try:
             msg = f"[DeltaForceMaa 测试通知] 满仓告警 Webhook 连通正常 ({datetime.now().strftime('%H:%M:%S')})"
-            body = json.dumps(
-                {
-                    "msg_type": "text",
-                    "msgtype": "text",
-                    "title": "三角洲特勤处测试通知",
-                    "content": {"text": msg},
-                    "text": {"content": msg},
-                },
-                ensure_ascii=False,
-            ).encode("utf-8")
-            req = urllib.request.Request(
+            send_webhook_notification(
                 self.webhook_url,
-                data=body,
-                headers={"Content-Type": "application/json; charset=utf-8"},
-                method="POST",
+                "三角洲特勤处测试通知",
+                msg,
+                keyword=self.webhook_keyword,
+                timeout=8.0,
             )
-            with urllib.request.urlopen(req, timeout=8):
-                pass
             self.done.emit(True, "测试通知发送成功")
         except Exception as exc:
             self.done.emit(False, f"发送失败: {exc}")
@@ -515,6 +507,7 @@ class AppState(QObject):
     screenshot_updated = Signal(str)
     screenshot_image_updated = Signal(object)  # QImage (实时内存预览帧，零写盘)
     settings_updated = Signal(dict)
+    user_config_updated = Signal()
     toast_requested = Signal(str, str, str)  # level(info|success|warning|error), title, content
     update_check_finished = Signal(object, bool)  # UpdateInfo, manual
     update_check_failed = Signal(str, bool)  # err, manual
@@ -605,8 +598,11 @@ class AppState(QObject):
         ryaml.indent(mapping=2, sequence=4, offset=2)
         ryaml.preserve_quotes = True
         ryaml.width = 120
-        with USER_CONFIG_PATH.open("r", encoding="utf-8") as f:
-            ucfg = ryaml.load(f) or {}
+        if USER_CONFIG_PATH.is_file():
+            with USER_CONFIG_PATH.open("r", encoding="utf-8") as f:
+                ucfg = ryaml.load(f) or {}
+        else:
+            ucfg = {}
         for k, v in updates.items():
             ucfg[k] = v
         with USER_CONFIG_PATH.open("w", encoding="utf-8") as f:
@@ -664,6 +660,7 @@ class AppState(QObject):
             return
         try:
             sync_plan_to_user_config(self.profit_plan)
+            self.user_config_updated.emit()
             self.toast_requested.emit("success", "已同步到静态队列", "已将各部门每小时利润第 1 名写入 user_config.yaml")
         except Exception as exc:
             self.toast_requested.emit("error", "同步失败", str(exc))
@@ -810,8 +807,8 @@ class AppState(QObject):
         worker.failed.connect(on_err)
         worker.start()
 
-    def test_webhook(self, url: str) -> None:
-        worker = WebhookTestWorker(url, parent=self)
+    def test_webhook(self, url: str, keyword: str = "") -> None:
+        worker = WebhookTestWorker(url, webhook_keyword=keyword, parent=self)
         self._track_worker(worker)
 
         def on_done(ok: bool, msg: str) -> None:
