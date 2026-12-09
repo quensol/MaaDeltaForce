@@ -71,7 +71,30 @@ python3 -m venv .venv-linux
 
 ## 长期挂机
 
+### 收菜节奏（默认约 8 小时一次）
+
+默认**不会**"一有工作台完工就上线"，而是等到 **工作台（子弹）** 和
+**防具台（护甲）** 都完工后，才统一上线领取 + 补造一次 —— 节奏大约 8 小时。
+这样做一是避免"每 2 小时上线一次"的高频操作痕迹，二是减少云游戏会话次数。
+
+非门控部门（技术中心/制药台）先完工也不触发上线，会在下一次统一收菜时一起领取。
+
+可在 `user_config.yaml` 调整门控部门：
+
+```yaml
+# 等到这些制造台都完工后再统一领取（子弹=work，护甲=armor）
+collect_gate_departments:
+  - work
+  - armor
+```
+
+- `collect_gate_departments: [all]` → 退化为"任何一个台完工就收"（旧行为）
+- 环境变量 `MAA_COLLECT_GATES="work,armor,tech"` 可临时覆盖
+- 门控台处于「空闲/待领取」时会**立即**动作（否则会一直空转）
+- 门控台被满仓阻塞时，改为每 `stash_full_retry_interval`（默认 30 分钟）复检
+
 ```bash
+
 # 方式 A：crontab（免 sudo，推荐；装了 @reboot + 每小时守护，flock 保证单实例）
 ./linux/install_cron.sh
 crontab -l | tail -6          # 查看
