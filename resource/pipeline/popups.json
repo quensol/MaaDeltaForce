@@ -135,5 +135,37 @@
         "box_index": 1,
         "action": "Click",
         "post_delay": 1200
+    },
+    "PopupAntiCheatNoticeText": {
+        "recognition": "OCR",
+        "expected": "安装.*反作弊|反作弊预启动|腾讯游戏反作弊",
+        "roi": [
+            250,
+            140,
+            780,
+            280
+        ],
+        "action": "DoNothing"
+    },
+    "PopupAntiCheatCancelBtn": {
+        "recognition": "OCR",
+        "expected": "^(取消|暂不安装|跳过)$",
+        "roi": [
+            360,
+            410,
+            280,
+            130
+        ],
+        "action": "DoNothing"
+    },
+    "PopupDismissAntiCheatNotice": {
+        "recognition": "And",
+        "all_of": [
+            "PopupAntiCheatNoticeText",
+            "PopupAntiCheatCancelBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 1200
     }
 }

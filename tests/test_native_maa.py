@@ -65,6 +65,19 @@ class NativeMaaTests(unittest.TestCase):
             cls.temp_dir / "observation.png",
             [(340, 240, "检测到当前设备存在安全风险，已进入观察期", 26), (610, 460, "确定", 28)],
         )
+        cls.anticheat_img = _make_synthetic_frame(
+            cls.temp_dir / "anticheat.png",
+            [
+                (335, 184, "安装反作弊预启动模式", 24),
+                (416, 285, "后续将启用腾讯游戏反作弊预启动模式", 18),
+                (517, 458, "取消", 22),
+                (730, 458, "安装", 22),
+            ],
+        )
+        cls.ready_craft_img = _make_synthetic_frame(
+            cls.temp_dir / "ready_craft.png",
+            [(130, 165, "技术中心", 26)],
+        )
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -179,6 +192,49 @@ class NativeMaaTests(unittest.TestCase):
         controller.touch_down.assert_called_once()
         _contact, x, y, _pressure = controller.touch_down.call_args.args
         self.assertTrue(515 <= x <= 575 and 0 <= y <= 55, (x, y))
+
+    def test_anti_cheat_notice_clicks_cancel_and_unblocks_entry(self) -> None:
+        tasker_ac, _, ctrl_ac = self.make_tasker(self.anticheat_img)
+        job_ac = tasker_ac.post_task(
+            "PopupDismissAntiCheatNotice",
+            {"PopupDismissAntiCheatNotice": {"post_delay": 0, "timeout": 500}},
+        ).wait()
+        self.assertTrue(job_ac.succeeded)
+        _, x, y, _ = ctrl_ac.touch_down.call_args.args
+        self.assertTrue(480 <= x <= 580 and 430 <= y <= 500, (x, y))
+
+        plain_cancel = _make_synthetic_frame(
+            self.temp_dir / "plain_cancel.png",
+            [(420, 260, "确认购买当前物品", 24), (517, 458, "取消", 22), (730, 458, "确定", 22)],
+        )
+        tasker_plain, _, ctrl_plain = self.make_tasker(plain_cancel)
+        job_plain = tasker_plain.post_task(
+            "PopupDismissAntiCheatNotice",
+            {"PopupDismissAntiCheatNotice": {"timeout": 200, "rate_limit": 100}},
+        ).wait()
+        self.assertFalse(job_plain.succeeded)
+        ctrl_plain.touch_down.assert_not_called()
+
+        # 模拟 EnterBlackSiteEntry / CloudStartEntry 在点击「取消」后恢复到可用界面
+        ready_ctrl_tmp = StaticImageController(self.ready_craft_img)
+        ready_bgr = ready_ctrl_tmp._img.copy()
+        for entry in ("EnterBlackSiteEntry", "CloudStartEntry"):
+            tasker_entry, _, ctrl_entry = self.make_tasker(self.anticheat_img)
+            clicks: list[tuple[int, int]] = []
+
+            def _swap_on_click(_contact: int, cx: int, cy: int, _pressure: int, _ctrl=ctrl_entry, _clicks=clicks) -> bool:
+                _clicks.append((cx, cy))
+                _ctrl._img = ready_bgr.copy()
+                return True
+
+            ctrl_entry.touch_down = Mock(side_effect=_swap_on_click)
+            job_entry = tasker_entry.post_task(
+                entry,
+                {"PopupDismissAntiCheatNotice": {"post_delay": 0}, entry: {"timeout": 5000}},
+            ).wait()
+            self.assertTrue(job_entry.succeeded, f"{entry} failed to recover after anti-cheat modal")
+            self.assertEqual(len(clicks), 1)
+            self.assertTrue(480 <= clicks[0][0] <= 580 and 430 <= clicks[0][1] <= 500, clicks)
 
 
 if __name__ == "__main__":
