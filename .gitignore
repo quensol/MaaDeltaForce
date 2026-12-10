@@ -1,5 +1,5 @@
 # Python
-.venv/
+.venv
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -18,6 +18,8 @@ config/gui_settings.json
 config/stash_alert.json
 config/bench_state.json
 config/profit_plan.json
+config/iphone_pending.json
+config/iphone.lock
 
 # Release & build outputs
 release/

@@ -139,6 +139,25 @@
 
 ## 💻 开发者指南
 
+<!-- source-only:start -->
+### macOS 与 iPhone 镜像（实验性命令行支持）
+
+在 Mac 上先设置好 [iPhone 镜像](https://support.apple.com/zh-cn/120421)，登录手游并打开简体中文的特勤处总览。当前仅标定了镜像窗口短边缩放到 720 后为 **1408 × 720** 的横屏布局。脚本需要运行它的终端有屏幕录制权限，正式操作还需要辅助功能权限。请保持 Mac 唤醒、iPhone 锁定，操作时脚本会将镜像切到前台并使用鼠标。
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+./start_iphone.command --dry-run
+```
+
+- 双击 `start_iphone.command`，回车或选 `1` 只读检查四个工位和每小时预计净利。此模式禁用点击、滚动、主动重连和窗口激活。按 `Ctrl+C` 停止。
+- 选 `2` 或运行 `./start_iphone.command --live` 开启正式循环。默认按 3 级工位计算，每 180 秒复查，临近完工会提前检查。可用 `--level 2 --keepalive 60` 调整。正式模式会花费游戏内哈夫币，首次运行建议在场核对。
+- 仅明确显示已完成的工位可领取。工位空闲后才会依次尝试每小时预计净利最高的五个正收益候选。补料总价须与复查结果一致且不超过行情预计材料成本。超过 15 分钟的行情、未知按钮或不明确的工位状态会阻止提交。倒计时归零或消失不能代替完成标志。
+- 正式模式识别到镜像断开时会尝试打开应用或点击原生连接按钮。若需要解锁、登录或安全验证，请手动处理。未确认的订单保存在 `config/iphone_pending.json`。重启后仅在原配方材料已齐时继续开工，无法核实的订单不会自动重复付款。
+
+只查工位可运行 `.venv/bin/python maa_runner.py --controller iphone`。只查行情可追加 `--task BlackSiteFetchProfitsEntry --level 3`。真实领取、付款、开工和断线恢复仍需在相应界面验证，移动端 UI 更新可能导致识别失败。
+
+<!-- source-only:end -->
 如果你想从源码运行、二次开发或自行构建 Windows 便携包，可以展开下方说明：
 
 <details>

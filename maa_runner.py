@@ -33,6 +33,14 @@ from cdp_controller import CdpCloudController
 PROJECT_ROOT = Path(__file__).resolve().parent
 RESOURCE_DIR = PROJECT_ROOT / "resource"
 
+# Only register controllers that are included in this distribution.
+if (PROJECT_ROOT / "agent" / "controller_plugins.py").is_file():
+    from agent.controller_plugins import CONTROLLERS as EXTRA_CONTROLLERS
+else:
+    EXTRA_CONTROLLERS = {}
+
+CONTROLLER_CHOICES = ("cloud", "cdp", "native", *EXTRA_CONTROLLERS)
+
 AUTO_LAUNCH_TASKS = {
     "CloudStartEntry",
     "EnterBlackSiteEntry",
@@ -248,6 +256,8 @@ def create_controller(args: argparse.Namespace):
         return ctrl
 
     ctrl_mode = args.controller or ("cdp" if args.env == "dev" else "cloud")
+    if ctrl_mode in EXTRA_CONTROLLERS:
+        return EXTRA_CONTROLLERS[ctrl_mode].create_controller(args)
     should_auto_launch = (
         args.task in AUTO_LAUNCH_TASKS
         and not args.dry_run
@@ -324,7 +334,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--controller",
-        choices=["cloud", "cdp", "native"],
+        choices=CONTROLLER_CHOICES,
         default=None,
         help="控制器类型（留空则 prod 默认 cloud，dev 默认 cdp）",
     )
@@ -343,13 +353,19 @@ def main() -> int:
     parser.add_argument("--sync-user-config", action="store_true", help="配合 BlackSiteFetchProfitsEntry 将 Top1 同步写入 user_config.yaml")
     parser.add_argument("--dry-run", action="store_true", help="仅识别状态，不执行点击与制造")
     parser.add_argument("--loop", action="store_true", help="持续循环挂机模式（含后台保活）")
-    parser.add_argument("--keepalive", type=int, default=180, help="云游戏保活间隔秒数 (默认: 180)")
+    parser.add_argument("--keepalive", type=int, default=180, help="云游戏保活或循环检查的间隔秒数 (默认: 180)")
     parser.add_argument("--no-auto-exit", action="store_true", help="循环等待期间不自动退出云游戏（保持在线保活）")
-    parser.add_argument("--no-auto-launch", action="store_true", help="未检测到云游戏外壳时不自动拉起浏览器")
+    parser.add_argument("--no-auto-launch", action="store_true", help="禁用自动启动或主动重连")
     parser.add_argument("--save-draw", action="store_true", help="强制开启 MaaFramework 识别可视化调试图")
     parser.add_argument("--no-save-draw", action="store_true", help="强制关闭识别可视化调试图")
     parser.add_argument("--test-image", default="", help="使用本地静态截图离线验证 Pipeline 与 OCR")
+    for plugin in EXTRA_CONTROLLERS.values():
+        plugin.add_arguments(parser)
     args = parser.parse_args()
+    for plugin in EXTRA_CONTROLLERS.values():
+        plugin.validate(args, parser)
+    if args.controller in EXTRA_CONTROLLERS:
+        return EXTRA_CONTROLLERS[args.controller].run(args, PROJECT_ROOT, _connect_controller_with_checks)
 
     log_dir = PROJECT_ROOT / "debug" / args.env
     log_dir.mkdir(parents=True, exist_ok=True)

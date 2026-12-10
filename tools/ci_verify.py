@@ -74,6 +74,9 @@ def run_portable_smoke(portable_dir: Path) -> int:
     assert (root / "DeltaForceMaa.exe").is_file(), "Missing DeltaForceMaa.exe"
     assert (root / "config" / "release_mode.json").is_file(), "Missing config/release_mode.json"
     assert not (root / "cloud-shell" / "cache").exists(), "Unexpected cloud-shell/cache in release"
+    assert not (root / "start_iphone.command").exists(), "Unexpected Mac launcher in Windows release"
+    assert not any((root / "agent").glob("iphone_*")), "Unexpected iPhone modules in Windows release"
+    assert not (root / "agent" / "controller_plugins.py").exists(), "Unexpected source controllers in release"
 
     from PIL import Image  # noqa: F401
     import numpy  # noqa: F401
@@ -91,7 +94,9 @@ def run_portable_smoke(portable_dir: Path) -> int:
 
     import qfluentwidgets  # noqa: F401
     from gui.state import load_release_info
+    from maa_runner import CONTROLLER_CHOICES
 
+    assert CONTROLLER_CHOICES == ("cloud", "cdp", "native"), f"Unexpected controllers: {CONTROLLER_CHOICES}"
     is_rel, ver = load_release_info()
     assert is_rel is True, f"Expected release mode=True, got {is_rel}"
     print(f"[PortableSmoke] OK: nodes={len(res.node_list)}, release_ver={ver}")

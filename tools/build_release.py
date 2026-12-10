@@ -17,6 +17,18 @@ LAUNCHER_DIR = TOOLS_DIR / "launcher"
 BUILD_CACHE_DIR = TOOLS_DIR / "build_cache"
 RELEASE_DIR = PROJECT_ROOT / "release"
 
+# The installer, portable ZIP and update ZIP all use the same staging tree.
+# Keep optional source controllers out unless explicitly enabled for Windows.
+WINDOWS_AGENT_FILES = (
+    "__init__.py",
+    "actions.py",
+    "craft_service.py",
+    "feedback.py",
+    "main.py",
+    "profit_service.py",
+    "updater.py",
+)
+
 PYTHON_EMBED_VERSION = "3.11.9"
 PYTHON_EMBED_URLS = [
     f"https://mirrors.huaweicloud.com/python/{PYTHON_EMBED_VERSION}/python-{PYTHON_EMBED_VERSION}-embed-amd64.zip",
@@ -352,15 +364,27 @@ def copy_project_files(stage_dir: Path, version: str) -> None:
         "config.yaml",
         "interface.json",
         "LICENSE",
-        "README.md",
     ]
     for fname in root_files:
         src = PROJECT_ROOT / fname
         if src.is_file():
             shutil.copy2(src, stage_dir / fname)
 
-    for dname in ("gui", "agent"):
-        shutil.copytree(PROJECT_ROOT / dname, stage_dir / dname, ignore=ignore_py, dirs_exist_ok=True)
+    # Omit instructions for commands that are only available in a source checkout.
+    readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    before, start, rest = readme.partition("<!-- source-only:start -->")
+    if start:
+        _, end, after = rest.partition("<!-- source-only:end -->")
+        if not end:
+            raise ValueError("Unclosed source-only section in README.md")
+        readme = before + after.lstrip("\n")
+    (stage_dir / "README.md").write_text(readme, encoding="utf-8")
+
+    shutil.copytree(PROJECT_ROOT / "gui", stage_dir / "gui", ignore=ignore_py, dirs_exist_ok=True)
+    agent_dir = stage_dir / "agent"
+    agent_dir.mkdir()
+    for fname in WINDOWS_AGENT_FILES:
+        shutil.copy2(PROJECT_ROOT / "agent" / fname, agent_dir / fname)
     shutil.copytree(PROJECT_ROOT / "resource", stage_dir / "resource", ignore=ignore_res, dirs_exist_ok=True)
 
     # 云游戏外壳：仅复制程序与注入脚本，绝不复制 cache/ 或 debug/（防泄露登录态）

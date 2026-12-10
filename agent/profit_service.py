@@ -4,6 +4,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from ruamel.yaml import YAML
@@ -76,7 +77,7 @@ def fetch_best_hourly_plan(
     min_hourly_profit: float = 0.0,
     exclude: list[str] | tuple[str, ...] | None = None,
     timeout: float = 15.0,
-    save_path: Path = PROFIT_PLAN_PATH,
+    save_path: Path | None = PROFIT_PLAN_PATH,
 ) -> dict[str, Any]:
     """
     联机拉取 moligod.com 特勤处制造快照，按每小时利润排序，
@@ -147,8 +148,20 @@ def fetch_best_hourly_plan(
         "departments": departments_plan,
     }
 
+    if save_path is None:
+        return plan
     save_path.parent.mkdir(parents=True, exist_ok=True)
-    save_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2), encoding="utf-8")
+    staged_path = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=save_path.parent, prefix=".profit-plan-", delete=False,
+        ) as staged:
+            staged_path = Path(staged.name)
+            json.dump(plan, staged, ensure_ascii=False, indent=2)
+        staged_path.replace(save_path)
+    finally:
+        if staged_path is not None:
+            staged_path.unlink(missing_ok=True)
     return plan
 
 
