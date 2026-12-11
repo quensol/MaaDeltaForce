@@ -60,6 +60,27 @@ fi
 log "启动：maa_runner.py --task BlackSiteAutoCraftEntry ${RUNNER_ARGS[*]}"
 
 while true; do
+  # 停机窗口：config/hold_until 里写一个 epoch 秒（或 `date +%s -d '...'` 的结果），
+  # 在此之前不登录云游戏（重启后 cron @reboot / 每小时守护都会先看这个文件）。
+  HOLD_FILE="$ROOT/config/hold_until"
+  if [ -f "$HOLD_FILE" ]; then
+    hold_val="$(tr -dc '0-9' < "$HOLD_FILE" 2>/dev/null | head -c 19)"
+    if [ -n "$hold_val" ]; then
+      now_s=$(date +%s)
+      if [ "$hold_val" -gt "$now_s" ]; then
+        mins=$(( (hold_val - now_s) / 60 ))
+        log "hold_until 生效：${mins} 分钟后（$(date -d "@$hold_val" '+%F %T')）才开始，期间不登录云游戏"
+        while [ "$(date +%s)" -lt "$hold_val" ]; do
+          sleep 30 9>&-
+        done
+        log "hold 窗口结束，开始新一轮"
+      else
+        rm -f "$HOLD_FILE"
+        log "hold_until 已过期，已清理"
+      fi
+    fi
+  fi
+
   # 云游戏软解/硬解之外的浏览器开销，优先级让给 OCR
   for p in $(pgrep -f "remote-debugging-port=9222" 2>/dev/null); do
     renice -n 19 -p "$p" >/dev/null 2>&1 || true
@@ -68,12 +89,15 @@ while true; do
   log "—— 新一轮 ——"
   # 先用**顶层任务**确保在特勤处：CustomAction 内部嵌套的 run_task 在 Linux 上不可靠，
   # 而顶层调用稳定（已在特勤处时会立刻命中 BlackSiteCraftPageReady 快速返回）。
-  "$PY" -X utf8 -u maa_runner.py --task EnterBlackSiteEntry >>"$LOG" 2>&1
+  "$PY" -X utf8 -u maa_runner.py --task EnterBlackSiteEntry >>"$LOG" 2>&1 9>&-
   log "EnterBlackSiteEntry 退出 code=$?"
 
-  "$PY" -X utf8 -u maa_runner.py --task BlackSiteAutoCraftEntry "${RUNNER_ARGS[@]}" >>"$LOG" 2>&1
+  "$PY" -X utf8 -u maa_runner.py --task BlackSiteAutoCraftEntry "${RUNNER_ARGS[@]}" >>"$LOG" 2>&1 9>&-
   code=$?
   log "runner 退出 code=$code"
+
+  # 云游戏时长记账（此刻会话仍在线，侧边栏能读到「剩余时长」）
+  "$PY" -X utf8 "$ROOT/linux/cloud_time.py" >>"$LOG" 2>&1 9>&- || log "时长记账失败（忽略）"
 
   read -r pending wait_s < <("$PY" "$ROOT/linux/next_wake.py" 2>/dev/null || echo "1 0")
   pending=${pending:-1}
@@ -104,7 +128,7 @@ while true; do
   log "休眠 ${sleep_for}s（预计 $(date -d "+${sleep_for} seconds" '+%F %T') 唤醒）"
   slept=0
   while [ "$slept" -lt "$sleep_for" ]; do
-    sleep 30
+    sleep 30 9>&-
     slept=$(( slept + 30 ))
   done
   log "唤醒，重新上线"

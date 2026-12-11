@@ -71,6 +71,27 @@ python3 -m venv .venv-linux
 
 ## 长期挂机
 
+### 停机窗口（`config/hold_until`）
+
+写一个 epoch 秒进 `config/hold_until`，循环会一直休眠到该时刻才开始登录云游戏：
+
+```bash
+echo $(( $(date +%s) + 8*3600 )) > config/hold_until   # 8 小时后才上线
+rm -f config/hold_until                                 # 取消窗口，立即生效
+```
+
+对 cron 的 `@reboot` 与每小时守护同样有效（重启后也不会提前登录），过期后自动清理。
+
+### 云游戏时长台账
+
+每轮结束时自动读侧边栏「剩余时长」记账，方便看用量：
+
+```bash
+./linux/cloud_time.py --show          # 最近记录（含每次差值）
+# config/cloud_time.csv  时间 / 剩余分钟 / 较上次消耗
+# 低于阈值（默认 60 分钟，MAA_CLOUD_TIME_WARN_MIN 可调）会写 cloud_time_alert.json 并告警
+```
+
 ### 收菜节奏（默认约 8 小时一次）
 
 默认**不会**"一有工作台完工就上线"，而是等到 **工作台（子弹）** 和

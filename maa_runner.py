@@ -256,8 +256,8 @@ def resolve_ctrl_mode(args: argparse.Namespace) -> str:
 
 
 def resolve_cdp_port(args: argparse.Namespace) -> int:
-    if cdp_port:
-        return int(cdp_port)
+    if getattr(args, "cdp_port", None):
+        return int(args.cdp_port)
     return 9229 if _is_windows() else 9222
 
 
@@ -728,17 +728,6 @@ def main() -> int:
             f"[Runner][{args.env.upper()}] 任务结束: succeeded={job.succeeded}, "
             f"task_id={getattr(detail, 'task_id', None)}"
         )
-
-        # 云游戏时长记账：会话此刻仍在线，侧边栏能读到「剩余时长」
-        if ctrl_mode in ("linux", "cdp") and not args.test_image:
-            try:
-                from linux.cloud_time import read_remaining, record
-
-                remaining = read_remaining(resolve_cdp_port(args))
-                if remaining is not None:
-                    record(remaining, int(os.environ.get("MAA_CLOUD_TIME_WARN_MIN", "60")))
-            except Exception as exc:
-                print(f"[Runner] 云游戏时长记账失败（忽略）: {exc}")
 
         return 0 if job.succeeded else 1
 
