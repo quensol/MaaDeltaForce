@@ -284,5 +284,37 @@
         "box_index": 1,
         "action": "Click",
         "post_delay": 1500
+    },
+    "GtiObservationText": {
+        "recognition": "OCR",
+        "expected": "已进入观察期|观察期",
+        "roi": [
+            200,
+            280,
+            900,
+            90
+        ],
+        "action": "DoNothing"
+    },
+    "GtiObservationOkBtn": {
+        "recognition": "OCR",
+        "expected": "确定",
+        "roi": [
+            540,
+            415,
+            220,
+            70
+        ],
+        "action": "DoNothing"
+    },
+    "GtiObservationDismiss": {
+        "recognition": "And",
+        "all_of": [
+            "GtiObservationText",
+            "GtiObservationOkBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 2000
     }
 }

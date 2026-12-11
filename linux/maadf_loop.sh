@@ -92,7 +92,17 @@ while true; do
   # 先用**顶层任务**确保在特勤处：CustomAction 内部嵌套的 run_task 在 Linux 上不可靠，
   # 而顶层调用稳定（已在特勤处时会立刻命中 BlackSiteCraftPageReady 快速返回）。
   "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task EnterBlackSiteEntry >>"$LOG" 2>&1 9>&-
-  log "EnterBlackSiteEntry 退出 code=$?"
+  enter_code=$?
+  log "EnterBlackSiteEntry 退出 code=$enter_code"
+  if [ "$enter_code" -ne 0 ]; then
+    # 云平台空闲踢人后会话会"冻结"（画面停帧、点击不转发）：
+    # 先做冻结自愈（断流 + 重建会话），再重试一次进入。
+    log "进入失败，尝试会话冻结自愈..."
+    "$PY" -X utf8 "$ROOT/linux/launch_cloud_linux.py" --port "$CDP_PORT" --recover-frozen >>"$LOG" 2>&1 9>&- || true
+    sleep 5
+    "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task EnterBlackSiteEntry >>"$LOG" 2>&1 9>&-
+    log "EnterBlackSiteEntry 重试退出 code=$?"
+  fi
 
   "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task BlackSiteAutoCraftEntry "${RUNNER_ARGS[@]}" >>"$LOG" 2>&1 9>&-
   code=$?

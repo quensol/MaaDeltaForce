@@ -2,8 +2,9 @@
     "EnterBlackSiteEntry": {
         "recognition": "DirectHit",
         "action": "DoNothing",
-        "timeout": 180000,
+        "timeout": 420000,
         "next": [
+            "[JumpBack]GtiObservationDismiss",
             "[JumpBack]CtrlWNoticeDismiss",
             "[JumpBack]GiftPopupClaim",
             "[JumpBack]CloudKickedCloseWindow",

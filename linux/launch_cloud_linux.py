@@ -200,10 +200,13 @@ class PageClient:
     def navigate(self, url: str) -> None:
         self.send("Page.navigate", {"url": url})
 
-    def screenshot(self, path: Path) -> Path:
+    def screenshot_bytes(self) -> bytes:
         res = self.send("Page.captureScreenshot", {"format": "png"})
+        return base64.b64decode(res["data"])
+
+    def screenshot(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(base64.b64decode(res["data"]))
+        path.write_bytes(self.screenshot_bytes())
         return path
 
     def close(self) -> None:
@@ -426,6 +429,56 @@ def close_extra_pages(port: int, keep_game: bool = True, log=None) -> int:
     return closed
 
 
+def session_frozen(port: int = DEFAULT_PORT, gap: float = 4.0) -> bool:
+    """判断云游戏会话是否已"冻结"（远端不再渲染）。
+
+    云平台空闲踢人后会出现：画面停在最后一帧不再更新，OCR 仍能读出弹窗文字，
+    但所有点击都不再转发到远端 —— 表现为"识别有、点击无效"的死循环。
+    判据：间隔 gap 秒抓两帧，字节完全相同即视为冻结。
+    """
+    if not is_cdp_ready(port):
+        return False
+    try:
+        client = PageClient(port).connect()
+    except Exception:
+        return False
+    try:
+        first = client.screenshot_bytes()
+        time.sleep(gap)
+        second = client.screenshot_bytes()
+        return first == second
+    except Exception:
+        return False
+    finally:
+        client.close()
+
+
+def recover_if_frozen(port: int = DEFAULT_PORT, url: str = DEFAULT_URL,
+                      gap: float = 4.0, quiet: bool = False) -> bool:
+    """若会话冻结则断流并重新导航拿到新会话。返回是否执行了恢复。"""
+    if not session_frozen(port, gap=gap):
+        if not quiet:
+            print("[CloudLinux] 会话帧仍在更新，未冻结")
+        return False
+    print("[CloudLinux] ⚠️ 检测到会话冻结（连续两帧完全相同），断流并重建会话...")
+    stop_cloud(port)
+    time.sleep(2.0)
+    try:
+        client = PageClient(port).connect()
+        try:
+            client.navigate(url)
+            time.sleep(4.0)
+            client.install_inject()
+            client.force_viewport()
+        finally:
+            client.close()
+    except Exception as exc:
+        print(f"[CloudLinux] 重建会话失败: {exc}")
+        return True
+    print("[CloudLinux] 已重新导航，新会话正在启动")
+    return True
+
+
 def stop_cloud(port: int = DEFAULT_PORT) -> bool:
     """断开云游戏（页面导航到 about:blank 以立即停止消耗云游戏时长）。"""
     if not is_cdp_ready(port):
@@ -561,10 +614,16 @@ def main() -> int:
     parser.add_argument("--state", action="store_true", help="打印页面状态")
     parser.add_argument("--stop", action="store_true", help="把页面导航到 about:blank，结束云游戏会话")
     parser.add_argument("--kill", action="store_true", help="结束本启动器拉起的 headless Chrome")
+    parser.add_argument("--recover-frozen", action="store_true",
+                        help="检测会话是否冻结（两帧相同），冻结则断流并重建")
     parser.add_argument("--no-vaapi", action="store_true",
                         help="禁用 iGPU 硬解（默认在 /dev/dri/renderD* 可读时自动启用）")
     args = parser.parse_args()
 
+    if args.recover_frozen:
+        did = recover_if_frozen(args.port, url=args.url)
+        print("已执行冻结恢复" if did else "无需恢复")
+        return 0
     if args.stop:
         print("已结束云游戏会话" if stop_cloud(args.port) else "无可用会话")
         return 0
