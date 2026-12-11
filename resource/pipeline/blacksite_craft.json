@@ -4,9 +4,11 @@
         "action": "DoNothing",
         "timeout": 180000,
         "next": [
-            "BlackSiteCraftPageReady",
-            "[JumpBack]EscRoomSideMenu",
+            "[JumpBack]CtrlWNoticeDismiss",
+            "[JumpBack]GiftPopupClaim",
             "[JumpBack]CloudKickedCloseWindow",
+            "[JumpBack]EscRoomSideMenu",
+            "BlackSiteCraftPageReady",
             "[JumpBack]PopupDismissEscMenu",
             "[JumpBack]PopupDismissObservationNotice",
             "[JumpBack]ReadyRoomPressTab",

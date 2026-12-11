@@ -154,20 +154,16 @@
         "expected": "长时间未操作|已退出游戏",
         "roi": [
             420,
-            300,
+            290,
             460,
-            140
+            160
         ],
         "action": "DoNothing"
     },
     "CloudKickedCloseWindow": {
         "recognition": "Or",
         "any_of": [
-            "CloudKickedDialog"
-        ],
-        "target": [
-            640,
-            413
+            "CloudKickedCloseBtn"
         ],
         "action": "Click",
         "post_delay": 3000
@@ -209,6 +205,81 @@
         "all_of": [
             "BlackSiteDetectSecurityVerify",
             "SecurityVerifyConfirmBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 1500
+    },
+    "CloudKickedCloseBtn": {
+        "recognition": "OCR",
+        "expected": "关闭窗口",
+        "roi": [
+            450,
+            320,
+            380,
+            140
+        ],
+        "action": "DoNothing"
+    },
+    "GiftPopupTitle": {
+        "recognition": "OCR",
+        "expected": "礼包已到账|回归用户",
+        "roi": [
+            400,
+            150,
+            500,
+            80
+        ],
+        "action": "DoNothing"
+    },
+    "GiftPopupClaimBtn": {
+        "recognition": "OCR",
+        "expected": "立即收下",
+        "roi": [
+            480,
+            440,
+            340,
+            110
+        ],
+        "action": "DoNothing"
+    },
+    "GiftPopupClaim": {
+        "recognition": "And",
+        "all_of": [
+            "GiftPopupTitle",
+            "GiftPopupClaimBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 2000
+    },
+    "CtrlWNoticeText": {
+        "recognition": "OCR",
+        "expected": "窗口模式下|全屏模式下进行游戏",
+        "roi": [
+            100,
+            20,
+            800,
+            80
+        ],
+        "action": "DoNothing"
+    },
+    "CtrlWNoticeNoMoreBtn": {
+        "recognition": "OCR",
+        "expected": "不再提示",
+        "roi": [
+            950,
+            25,
+            200,
+            65
+        ],
+        "action": "DoNothing"
+    },
+    "CtrlWNoticeDismiss": {
+        "recognition": "And",
+        "all_of": [
+            "CtrlWNoticeText",
+            "CtrlWNoticeNoMoreBtn"
         ],
         "box_index": 1,
         "action": "Click",

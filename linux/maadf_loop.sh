@@ -33,6 +33,8 @@ EXIT_MIN="${MAA_EXIT_MIN_WAIT:-600}"
 WAKE_LEAD="${MAA_WAKE_LEAD:-150}"
 VENV="${MAA_VENV:-$ROOT/.venv-linux}"
 PY="$VENV/bin/python"
+# 多账号：每个实例一个 CDP 端口（同一台机器跑第二个号时设成 9223 之类）
+CDP_PORT="${MAA_CDP_PORT:-9222}"
 
 if [ ! -x "$PY" ]; then
   echo "[maadf_loop] 未找到虚拟环境 $VENV"
@@ -57,7 +59,7 @@ else
   RUNNER_ARGS=(--profit --level all)
 fi
 
-log "启动：maa_runner.py --task BlackSiteAutoCraftEntry ${RUNNER_ARGS[*]}"
+log "启动：maa_runner.py --cdp-port ${CDP_PORT} --task BlackSiteAutoCraftEntry ${RUNNER_ARGS[*]}"
 
 while true; do
   # 停机窗口：config/hold_until 里写一个 epoch 秒（或 `date +%s -d '...'` 的结果），
@@ -82,22 +84,22 @@ while true; do
   fi
 
   # 云游戏软解/硬解之外的浏览器开销，优先级让给 OCR
-  for p in $(pgrep -f "remote-debugging-port=9222" 2>/dev/null); do
+  for p in $(pgrep -f "remote-debugging-port=$CDP_PORT" 2>/dev/null); do
     renice -n 19 -p "$p" >/dev/null 2>&1 || true
   done
 
   log "—— 新一轮 ——"
   # 先用**顶层任务**确保在特勤处：CustomAction 内部嵌套的 run_task 在 Linux 上不可靠，
   # 而顶层调用稳定（已在特勤处时会立刻命中 BlackSiteCraftPageReady 快速返回）。
-  "$PY" -X utf8 -u maa_runner.py --task EnterBlackSiteEntry >>"$LOG" 2>&1 9>&-
+  "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task EnterBlackSiteEntry >>"$LOG" 2>&1 9>&-
   log "EnterBlackSiteEntry 退出 code=$?"
 
-  "$PY" -X utf8 -u maa_runner.py --task BlackSiteAutoCraftEntry "${RUNNER_ARGS[@]}" >>"$LOG" 2>&1 9>&-
+  "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task BlackSiteAutoCraftEntry "${RUNNER_ARGS[@]}" >>"$LOG" 2>&1 9>&-
   code=$?
   log "runner 退出 code=$code"
 
   # 云游戏时长记账（此刻会话仍在线，侧边栏能读到「剩余时长」）
-  "$PY" -X utf8 "$ROOT/linux/cloud_time.py" >>"$LOG" 2>&1 9>&- || log "时长记账失败（忽略）"
+  "$PY" -X utf8 "$ROOT/linux/cloud_time.py" --port "$CDP_PORT" >>"$LOG" 2>&1 9>&- || log "时长记账失败（忽略）"
 
   read -r pending wait_s < <("$PY" "$ROOT/linux/next_wake.py" 2>/dev/null || echo "1 0")
   pending=${pending:-1}
