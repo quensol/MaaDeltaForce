@@ -176,8 +176,13 @@ def sync_plan_to_user_config(plan: dict[str, Any], path: Path = USER_CONFIG_PATH
         cands = deps.get(dep) or []
         if cands:
             top_name = cands[0]["game_name"]
-            seq = CommentedSeq([[top_name, -1]])
-            seq[0].fa.set_flow_style()
+            # 每个部门写一条 [物品名, -1]；内外层都设成 flow style，保持
+            # `- [物品, -1]` 这种与原始 user_config.yaml 一致的行内写法。
+            # 注意：CommentedSeq 的元素是普通 list，没有 .fa，必须自己构造 CommentedSeq。
+            pair = CommentedSeq([top_name, -1])
+            pair.fa.set_flow_style()
+            seq = CommentedSeq()
+            seq.append(pair)
             ucfg[dep] = seq
 
     with path.open("w", encoding="utf-8") as f:

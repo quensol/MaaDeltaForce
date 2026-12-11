@@ -135,5 +135,218 @@
         "box_index": 1,
         "action": "Click",
         "post_delay": 1200
+    },
+    "EscRoomSideMenu": {
+        "recognition": "OCR",
+        "expected": "离开特勤处|脱离卡死|退出游戏",
+        "roi": [
+            110,
+            280,
+            190,
+            145
+        ],
+        "action": "ClickKey",
+        "key": 27,
+        "post_delay": 900
+    },
+    "CloudKickedDialog": {
+        "recognition": "OCR",
+        "expected": "长时间未操作|已退出游戏",
+        "roi": [
+            420,
+            290,
+            460,
+            160
+        ],
+        "action": "DoNothing"
+    },
+    "CloudKickedCloseWindow": {
+        "recognition": "Or",
+        "any_of": [
+            "CloudKickedCloseBtn"
+        ],
+        "action": "Click",
+        "post_delay": 3000
+    },
+    "SecurityVerifyInputPlaceholder": {
+        "recognition": "OCR",
+        "expected": "请输入密码",
+        "roi": [
+            270,
+            315,
+            340,
+            50
+        ],
+        "action": "DoNothing"
+    },
+    "SecurityVerifyConfirmBtn": {
+        "recognition": "OCR",
+        "expected": "确定",
+        "roi": [
+            630,
+            465,
+            240,
+            65
+        ],
+        "action": "DoNothing"
+    },
+    "SecurityVerifyFocusInput": {
+        "recognition": "And",
+        "all_of": [
+            "BlackSiteDetectSecurityVerify",
+            "SecurityVerifyInputPlaceholder"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 400
+    },
+    "SecurityVerifyConfirm": {
+        "recognition": "And",
+        "all_of": [
+            "BlackSiteDetectSecurityVerify",
+            "SecurityVerifyConfirmBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 1500
+    },
+    "CloudKickedCloseBtn": {
+        "recognition": "OCR",
+        "expected": "关闭窗口",
+        "roi": [
+            450,
+            320,
+            380,
+            140
+        ],
+        "action": "DoNothing"
+    },
+    "GiftPopupTitle": {
+        "recognition": "OCR",
+        "expected": "礼包已到账|回归用户",
+        "roi": [
+            400,
+            150,
+            500,
+            80
+        ],
+        "action": "DoNothing"
+    },
+    "GiftPopupClaimBtn": {
+        "recognition": "OCR",
+        "expected": "立即收下",
+        "roi": [
+            480,
+            440,
+            340,
+            110
+        ],
+        "action": "DoNothing"
+    },
+    "GiftPopupClaim": {
+        "recognition": "And",
+        "all_of": [
+            "GiftPopupTitle",
+            "GiftPopupClaimBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 2000
+    },
+    "CtrlWNoticeText": {
+        "recognition": "OCR",
+        "expected": "窗口模式下|全屏模式下进行游戏",
+        "roi": [
+            100,
+            20,
+            800,
+            80
+        ],
+        "action": "DoNothing"
+    },
+    "CtrlWNoticeNoMoreBtn": {
+        "recognition": "OCR",
+        "expected": "不再提示",
+        "roi": [
+            950,
+            25,
+            200,
+            65
+        ],
+        "action": "DoNothing"
+    },
+    "CtrlWNoticeDismiss": {
+        "recognition": "And",
+        "all_of": [
+            "CtrlWNoticeText",
+            "CtrlWNoticeNoMoreBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 1500
+    },
+    "GtiObservationText": {
+        "recognition": "OCR",
+        "expected": "已进入观察期|观察期",
+        "roi": [
+            200,
+            280,
+            900,
+            90
+        ],
+        "action": "DoNothing"
+    },
+    "GtiObservationOkBtn": {
+        "recognition": "OCR",
+        "expected": "确定",
+        "roi": [
+            540,
+            415,
+            220,
+            70
+        ],
+        "action": "DoNothing"
+    },
+    "GtiObservationDismiss": {
+        "recognition": "And",
+        "all_of": [
+            "GtiObservationText",
+            "GtiObservationOkBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 2000
+    },
+    "PriceChangeNotice": {
+        "recognition": "OCR",
+        "expected": "价格变动提醒|价格有变动",
+        "roi": [
+            200,
+            130,
+            860,
+            90
+        ],
+        "action": "DoNothing"
+    },
+    "PriceChangeConfirmBtn": {
+        "recognition": "OCR",
+        "expected": "[\\d,]{3,}",
+        "roi": [
+            545,
+            475,
+            190,
+            65
+        ],
+        "action": "DoNothing"
+    },
+    "PriceChangeConfirm": {
+        "recognition": "And",
+        "all_of": [
+            "PriceChangeNotice",
+            "PriceChangeConfirmBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 2500
     }
 }
