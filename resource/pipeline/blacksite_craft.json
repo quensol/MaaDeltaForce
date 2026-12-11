@@ -4,6 +4,7 @@
         "action": "DoNothing",
         "timeout": 420000,
         "next": [
+            "[JumpBack]PriceChangeConfirm",
             "[JumpBack]GtiObservationDismiss",
             "[JumpBack]CtrlWNoticeDismiss",
             "[JumpBack]GiftPopupClaim",

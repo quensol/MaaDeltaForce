@@ -316,5 +316,37 @@
         "box_index": 1,
         "action": "Click",
         "post_delay": 2000
+    },
+    "PriceChangeNotice": {
+        "recognition": "OCR",
+        "expected": "价格变动提醒|价格有变动",
+        "roi": [
+            200,
+            130,
+            860,
+            90
+        ],
+        "action": "DoNothing"
+    },
+    "PriceChangeConfirmBtn": {
+        "recognition": "OCR",
+        "expected": "[\\d,]{3,}",
+        "roi": [
+            545,
+            475,
+            190,
+            65
+        ],
+        "action": "DoNothing"
+    },
+    "PriceChangeConfirm": {
+        "recognition": "And",
+        "all_of": [
+            "PriceChangeNotice",
+            "PriceChangeConfirmBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 2500
     }
 }

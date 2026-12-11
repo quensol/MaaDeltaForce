@@ -219,6 +219,29 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
     # ---------- 识别辅助 ----------
 
+    def _maybe_confirm_price_change(self, context: Context, image: np.ndarray | None = None) -> bool:
+        """处理「价格变动提醒」购买确认弹窗（材料涨价或部分售罄时出现）。
+
+        返回 True 表示"确认购买成功，可继续"；False 表示"没这个弹窗"或"确认失败已放弃"。
+        """
+        img = image if image is not None else self._grab_image(context)
+        reco = context.run_recognition("PriceChangeNotice", img)
+        if not (reco and reco.hit):
+            return False
+
+        print("[MaaCraft] 检测到「价格变动提醒」，按新价格确认购买...")
+        context.run_task("PriceChangeConfirm")
+        time.sleep(1.0)
+        again = self._grab_image(context)
+        still = context.run_recognition("PriceChangeNotice", again)
+        if still and still.hit:
+            print("[MaaCraft] 价格变动确认后弹窗仍在，按 Esc 放弃该物品")
+            self._press_esc(context)
+            time.sleep(0.5)
+            return False
+        print("[MaaCraft] 价格变动已确认")
+        return True
+
     def _is_on_craft_page(self, context: Context, image: np.ndarray) -> bool:
         reco = context.run_recognition("BlackSiteCraftPageReady", image)
         return bool(reco and reco.hit)
@@ -363,6 +386,8 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
                     print(f"[MaaCraft] 一键补齐清单总价 {price:,}，点击购买 {price_xy}...")
                     self._click(context, price_xy[0], price_xy[1], post_delay_ms=2500)
+                    # 价格波动/部分售罄时会弹「价格变动提醒」，就地确认按新价购买
+                    self._maybe_confirm_price_change(context)
                     # 购买会触发二级密码验证（账号开启时），就地处理
                     self._maybe_handle_security_verify(context)
 
@@ -979,20 +1004,28 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 raise SecurityVerifyRequiredError(sec_hint)
             if dry_run:
                 raise RuntimeError("当前不在特勤处制造主页面（dry_run 模式不自动跳转）")
-            print("[MaaCraft] 当前不在特勤处制造主页面，尝试自动进入...")
-            # 云游戏空闲一段时间会退回大厅/模式选择，且首次点击常被播放器吞掉，
-            # 所以这里重试几次而不是一次失败就抛异常（无人值守时必须能自愈）。
-            for attempt in range(3):
-                if context.tasker.stopping:
-                    return [], set(), set()
-                context.run_task("EnterBlackSiteEntry")
-                img = self._grab_image(context)
-                if self._is_on_craft_page(context, img):
-                    break
-                print(f"[MaaCraft] 第 {attempt + 1} 次进入未成功，2s 后重试...")
-                time.sleep(2)
+            # 模态弹窗（价格变动提醒 / 二级密码）会盖住制造页，导致"不在主页"的误判：
+            # 先就地清掉再判断，否则嵌套 Enter 会一直失败。
+            self._maybe_confirm_price_change(context, img)
+            self._maybe_handle_security_verify(context, img)
+            img = self._grab_image(context)
+            if self._is_on_craft_page(context, img):
+                print("[MaaCraft] 清理弹窗后已回到特勤处制造主页面")
             else:
-                raise RuntimeError("无法进入特勤处制造主页面，请检查游戏画面")
+                print("[MaaCraft] 当前不在特勤处制造主页面，尝试自动进入...")
+                # 云游戏空闲会退回大厅/模式选择，首次点击常被播放器吞掉；
+                # 这里重试几次而不是一次失败就抛异常（无人值守必须能自愈）。
+                for attempt in range(3):
+                    if context.tasker.stopping:
+                        return [], set(), set()
+                    context.run_task("EnterBlackSiteEntry")
+                    img = self._grab_image(context)
+                    if self._is_on_craft_page(context, img):
+                        break
+                    print(f"[MaaCraft] 第 {attempt + 1} 次进入未成功，2s 后重试...")
+                    time.sleep(2)
+                else:
+                    raise RuntimeError("无法进入特勤处制造主页面，请检查游戏画面")
 
         status = self._scan_all_departments(context, img)
         scan_ts = time.time()
