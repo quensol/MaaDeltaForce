@@ -71,9 +71,17 @@ python3 -m venv .venv-linux
 
 ## 长期挂机
 
-### 停机窗口（`config/hold_until`）
+### ⚠️ 改完脚本必须重启循环
 
-写一个 epoch 秒进 `config/hold_until`，循环会一直休眠到该时刻才开始登录云游戏：
+`bash` 在进入 `while` 循环时就把整个循环体解析完了，**之后修改 `maadf_loop.sh` 不会生效**。
+（真实踩坑：加了「冻结自愈」却没有重启循环，结果 54 轮全部空转、白挂 43 小时，
+期间画面一直黑屏。）
+
+```bash
+./linux/restart_loop.sh        # 停旧循环 -> 清残留 runner -> 结束会话 -> 启动新循环
+```
+
+### 停机窗口（`config/hold_until`）写一个 epoch 秒进 `config/hold_until`，循环会一直休眠到该时刻才开始登录云游戏：
 
 ```bash
 echo $(( $(date +%s) + 8*3600 )) > config/hold_until   # 8 小时后才上线
