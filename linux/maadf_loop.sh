@@ -116,10 +116,25 @@ while true; do
   wait_s=${wait_s:-0}
 
   if [ "$pending" = "1" ]; then
-    log "有工作台可操作（空闲/待领取），60s 后再来一轮"
-    sleep 60
+    # 连续 pending 时退避：正常"该收了"一轮就变 0；若一直 pending 说明卡住
+    # （例如所有候选都 price=None / 买不到），不能每 60s 烧一轮云游戏时长。
+    PASS_FILE="$ROOT/config/pending_count"
+    cnt=$(cat "$PASS_FILE" 2>/dev/null || echo 0)
+    case "$cnt" in ''|*[!0-9]*) cnt=0;; esac
+    cnt=$(( cnt + 1 ))
+    echo "$cnt" > "$PASS_FILE"
+    if [ "$cnt" -le 1 ]; then
+      wait_s=60
+    elif [ "$cnt" -le 3 ]; then
+      wait_s=300
+    else
+      wait_s=1800
+    fi
+    log "有工作台可操作（空闲/待领取），${wait_s}s 后再来一轮（连续 pending 第 ${cnt} 次）"
+    sleep "$wait_s"
     continue
   fi
+  echo 0 > "$ROOT/config/pending_count" 2>/dev/null || true
 
   if [ "$wait_s" -le 0 ]; then
     log "剩余时间异常（${wait_s}s），30s 后重试"

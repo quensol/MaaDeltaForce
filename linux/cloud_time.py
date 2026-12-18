@@ -57,18 +57,37 @@ def _shift_tab(send) -> None:
         time.sleep(0.08)
 
 
-def read_remaining(port: int = 9222) -> int | None:
-    from linux.launch_cloud_linux import PageClient
+def read_remaining(port: int = 9222, attempts: int = 3) -> int | None:
+    """读侧边栏「剩余时长」。多次尝试（侧边栏可能是开着的/动画未稳）。"""
+    from linux.launch_cloud_linux import PageClient, read_state
 
     client = PageClient(port).connect()
     try:
-        _shift_tab(client.send)          # 打开侧边栏
-        time.sleep(2.2)
-        text = client.eval(TEXT_JS) or ""
-        remaining = _parse_remaining(text)
-        _shift_tab(client.send)          # 关掉侧边栏
-        time.sleep(0.6)
-        return remaining
+        for i in range(attempts):
+            st = read_state(client)
+            _shift_tab(client.send)          # 切换侧边栏
+            time.sleep(2.2)
+            text = client.eval(TEXT_JS) or ""
+            remaining = _parse_remaining(text)
+            if remaining is None:
+                # 侧边栏可能停在「通用设置」等子页（文本里有全屏开关/音量设置但没有
+                # 「剩余时长」），ESC 退不回去 —— 直接重载页面把玩家 UI 状态重置。
+                print("[CloudTime] 侧边栏不在主页，重载页面重置 UI 后重试...", flush=True)
+                client.send("Page.reload", {})
+                time.sleep(8.0)
+                _shift_tab(client.send)
+                time.sleep(2.2)
+                text = client.eval(TEXT_JS) or ""
+                remaining = _parse_remaining(text)
+            if remaining is not None:
+                _shift_tab(client.send)      # 关掉侧边栏
+                time.sleep(0.6)
+                return remaining
+            # 没读到：打一条文本片段，便于判断是"没打开"还是"不在这一屏"
+            print(f"[CloudTime] 第 {i + 1} 次未读到 | state={st.get('state')} "
+                  f"| text={(text[:60] or '(空)')!r}", flush=True)
+            time.sleep(1.0)
+        return None
     finally:
         client.close()
 
