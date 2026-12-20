@@ -2,9 +2,15 @@
     "CloudStartEntry": {
         "recognition": "DirectHit",
         "action": "DoNothing",
-        "timeout": 180000,
+        "timeout": 420000,
         "rate_limit": 1500,
         "next": [
+            "[JumpBack]PriceChangeConfirm",
+            "[JumpBack]GtiObservationDismiss",
+            "[JumpBack]CtrlWNoticeDismiss",
+            "[JumpBack]GiftPopupClaim",
+            "[JumpBack]CloudKickedCloseWindow",
+            "[JumpBack]EscRoomSideMenu",
             "BlackSiteCraftPageReady",
             "CloudGameLobbyReady",
             "[JumpBack]PopupDismissObservationNotice",

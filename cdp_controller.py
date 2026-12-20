@@ -70,10 +70,11 @@ class CdpCloudController(CustomController):
         self._msg_id: int = 0
         self._last_css_x: float = 100.0
         self._last_css_y: float = 100.0
-        self._raw_w: int = 1920
-        self._raw_h: int = 1080
-        self._css_w: float = 1920.0
-        self._css_h: float = 1080.0
+        # 真实截图尺寸未知时用 0 表示，_to_css 会按 1:1 处理（绝不能硬编码猜测值）
+        self._raw_w: int = 0
+        self._raw_h: int = 0
+        self._css_w: float = 0.0
+        self._css_h: float = 0.0
         self._active_buttons: int = 0
         self._active_modifiers: int = 0
         self._target_url: str = ""
@@ -87,7 +88,16 @@ class CdpCloudController(CustomController):
         pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
         if not pages:
             raise RuntimeError(f"在 {url} 未找到可调试的 page 目标: {targets}")
-        chosen = next((p for p in pages if "start.qq.com" in (p.get("url") or "")), pages[0])
+        # 优先「游戏页」：退游后 START 会留下 /webgame/pre-playing/ 标签，
+        # 连到那个页面会得到错误的视口尺寸与坐标。
+        game_pages = [
+            p for p in pages
+            if "start.qq.com" in (p.get("url") or "")
+            and "pre-playing" not in (p.get("url") or "")
+        ]
+        chosen = game_pages[0] if game_pages else next(
+            (p for p in pages if "start.qq.com" in (p.get("url") or "")), pages[0]
+        )
         self._target_url = chosen.get("url", "")
         self._target_title = chosen.get("title", "")
         return chosen["webSocketDebuggerUrl"]
@@ -131,6 +141,13 @@ class CdpCloudController(CustomController):
             pass
 
     def _to_css(self, raw_x: int, raw_y: int) -> tuple[float, float]:
+        """把截图（设备像素）坐标换算成 CDP 输入坐标。
+
+        `_raw_*` 只能是**真实抓到的截图尺寸**（由 screencap() 写入）。若尚未抓过图，
+        则按 1:1 处理 —— 旧实现把它硬编码成 1920x1080，一旦第一次点击发生在首次
+        截图之前，就会把所有坐标按 1920→1280 缩小 1/1.5，点击全部偏移，
+        表现为"点得到 hover、点不中按钮"。
+        """
         if self._raw_w > 0 and self._raw_h > 0 and self._css_w > 0 and self._css_h > 0:
             cx = float(raw_x) * (self._css_w / float(self._raw_w))
             cy = float(raw_y) * (self._css_h / float(self._raw_h))
@@ -153,6 +170,7 @@ class CdpCloudController(CustomController):
             ws_url = self._discover_ws_url()
             self._ws = websocket.create_connection(ws_url, timeout=self.timeout, http_proxy_host=None)
             self._refresh_viewport_metrics()
+            self._force_viewport()
             print(
                 f"[CDP] 已连接 {ws_url} | css={int(self._css_w)}x{int(self._css_h)} "
                 f"| title={self._target_title!r} | url={self._target_url}"
@@ -165,16 +183,44 @@ class CdpCloudController(CustomController):
     def request_uuid(self) -> str:
         return f"cdp-{self.host}-{self.port}"
 
-    def screencap(self) -> np.ndarray:
-        self._refresh_viewport_metrics()
-        res = self._send_cdp("Page.captureScreenshot", {"format": "png"})
+    TARGET_W = 1280
+    TARGET_H = 720
+
+    def _force_viewport(self) -> None:
+        """强制 1280x720 视口。
+
+        START 播放器在退游/重连时可能把页面放进 popup 窗口（headless 下
+        innerHeight 会变成 776 之类的值），或者在导航后丢掉 Emulation 覆盖。
+        一旦视口不是 1280x720，Pipeline 的 ROI 会整体偏移、识别全灭，
+        所以每次截图都校正一次。
+        """
+        try:
+            self._send_cdp("Emulation.setDeviceMetricsOverride", {
+                "width": self.TARGET_W, "height": self.TARGET_H,
+                "deviceScaleFactor": 1, "mobile": False,
+            })
+            self._refresh_viewport_metrics()
+        except Exception:
+            pass
+
+    def _decode(self, res: dict) -> np.ndarray:
+        data = base64.b64decode(res["data"])
+    def _decode(self, res: dict) -> np.ndarray:
         data = base64.b64decode(res["data"])
         try:
             with Image.open(io.BytesIO(data)) as pil_img:
                 rgb = np.asarray(pil_img.convert("RGB"), dtype=np.uint8)
-            img = np.ascontiguousarray(rgb[:, :, ::-1])
+            return np.ascontiguousarray(rgb[:, :, ::-1])
         except Exception as exc:
             raise RuntimeError(f"CDP 截图 PNG 解码失败: {exc}") from exc
+
+    def screencap(self) -> np.ndarray:
+        self._refresh_viewport_metrics()
+        img = self._decode(self._send_cdp("Page.captureScreenshot", {"format": "png"}))
+        if img.shape[1] != self.TARGET_W or img.shape[0] != self.TARGET_H:
+            # 视口漂了（popup 窗口 / 覆盖被重置）：纠正后重新抓一帧
+            self._force_viewport()
+            img = self._decode(self._send_cdp("Page.captureScreenshot", {"format": "png"}))
         self._raw_h, self._raw_w = img.shape[:2]
         return img
 

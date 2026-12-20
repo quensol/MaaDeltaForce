@@ -1,0 +1,22 @@
+[Unit]
+Description=MaaDeltaForce Linux 无人值守循环（headless Chrome + CDP 云游戏收菜制造）
+Documentation=file://%h/MaaDeltaForce/linux/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/MaaDeltaForce
+Environment=MAA_VENV=%h/MaaDeltaForce/.venv-linux
+ExecStart=/bin/bash %h/MaaDeltaForce/linux/maadf_loop.sh --task BlackSiteProfitLoopEntry --profit --level all --loop --keepalive 180
+Restart=always
+RestartSec=60
+# 云游戏软解吃 CPU，给浏览器让路（maadf_loop.sh 内部也会对 chrome 做 renice）
+Nice=0
+IOWeight=100
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=maadf
+
+[Install]
+WantedBy=default.target

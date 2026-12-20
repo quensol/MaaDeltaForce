@@ -24,3 +24,9 @@ cloud_wake_lead_seconds: 150
 cloud_keepalive_interval: 180
 stash_full_retry_interval: 1800
 notify_webhook_url: ""
+
+# 收菜节奏：等到这些制造台都完工后再统一领取一次（默认 工作台/防具台 ≈ 8 小时一次）
+# 改成 [all] 或删掉本项则退化为"任何一个台完工就收"
+collect_gate_departments:
+  - work
+  - armor
