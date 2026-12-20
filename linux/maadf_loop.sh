@@ -35,6 +35,9 @@ VENV="${MAA_VENV:-$ROOT/.venv-linux}"
 PY="$VENV/bin/python"
 # 多账号：每个实例一个 CDP 端口（同一台机器跑第二个号时设成 9223 之类）
 CDP_PORT="${MAA_CDP_PORT:-9222}"
+# 兜底超时：runner 万一卡死（例如页面停在"时长已用完"），不能让循环跟着挂死
+ENTER_TIMEOUT="${MAA_ENTER_TIMEOUT:-1200}"
+CRAFT_TIMEOUT="${MAA_CRAFT_TIMEOUT:-2400}"
 
 if [ ! -x "$PY" ]; then
   echo "[maadf_loop] 未找到虚拟环境 $VENV"
@@ -91,7 +94,7 @@ while true; do
   log "—— 新一轮 ——"
   # 先用**顶层任务**确保在特勤处：CustomAction 内部嵌套的 run_task 在 Linux 上不可靠，
   # 而顶层调用稳定（已在特勤处时会立刻命中 BlackSiteCraftPageReady 快速返回）。
-  "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task EnterBlackSiteEntry >>"$LOG" 2>&1 9>&-
+  timeout "$ENTER_TIMEOUT" "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task EnterBlackSiteEntry >>"$LOG" 2>&1 9>&-
   enter_code=$?
   log "EnterBlackSiteEntry 退出 code=$enter_code"
   if [ "$enter_code" -ne 0 ]; then
@@ -100,11 +103,11 @@ while true; do
     log "进入失败，尝试会话冻结自愈..."
     "$PY" -X utf8 "$ROOT/linux/launch_cloud_linux.py" --port "$CDP_PORT" --recover-frozen >>"$LOG" 2>&1 9>&- || true
     sleep 5
-    "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task EnterBlackSiteEntry >>"$LOG" 2>&1 9>&-
+    timeout "$ENTER_TIMEOUT" "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task EnterBlackSiteEntry >>"$LOG" 2>&1 9>&-
     log "EnterBlackSiteEntry 重试退出 code=$?"
   fi
 
-  "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task BlackSiteAutoCraftEntry "${RUNNER_ARGS[@]}" >>"$LOG" 2>&1 9>&-
+  timeout "$CRAFT_TIMEOUT" "$PY" -X utf8 -u maa_runner.py --cdp-port "$CDP_PORT" --task BlackSiteAutoCraftEntry "${RUNNER_ARGS[@]}" >>"$LOG" 2>&1 9>&-
   code=$?
   log "runner 退出 code=$code"
 

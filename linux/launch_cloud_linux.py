@@ -581,6 +581,12 @@ def ensure_cloud(
         if info.get("video"):
             log(f"视频流: {info['video']}")
 
+        if "时长已用完" in (str(info.get("text") or "") + str(info.get("state") or "")):
+            raise RuntimeError(
+                "云游戏时长已用完：请在 START 充值，或用手机做任务兑换时长后再挂机。"
+                "（页面提示：您的时长已用完）"
+            )
+
         if state == "login_required":
             qr_path = DEBUG_DIR / "login_qr.png"
             if save_qr:
