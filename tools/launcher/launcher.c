@@ -8,7 +8,7 @@
 #include <wchar.h>
 
 static void show_error(const wchar_t *msg) {
-    MessageBoxW(NULL, msg, L"DeltaForceMaa 启动失败", MB_OK | MB_ICONERROR);
+    MessageBoxW(NULL, msg, L"MaaDeltaForce 启动失败", MB_OK | MB_ICONERROR);
 }
 
 static int file_exists(const wchar_t *path) {

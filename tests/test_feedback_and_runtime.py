@@ -116,6 +116,49 @@ class FeedbackAndRuntimeTests(unittest.TestCase):
             _check_cloud_shell_black_border(_Ctrl(letterboxed))
         self.assertIn("高 DPI 缩放错位", buf_warn.getvalue())
 
+    def test_sync_plan_to_user_config_writes_flow_style_rows(self) -> None:
+        from agent.profit_service import sync_plan_to_user_config
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "user_config.yaml"
+            cfg.write_text("# 个人制造队列\ntech:\n  - [旧物品, 1]\n", encoding="utf-8")
+            plan = {
+                "departments": {
+                    "tech": [{"game_name": "HVK旋风强化导气"}],
+                    "work": [{"game_name": "4.6x30mm AP SX"}],
+                    "medical": [{"game_name": "医疗包"}],
+                    "armor": [{"game_name": "精英防弹背心"}],
+                }
+            }
+            sync_plan_to_user_config(plan, path=cfg)
+            text = cfg.read_text(encoding="utf-8")
+            self.assertIn("# 个人制造队列", text)
+            self.assertIn("[HVK旋风强化导气, -1]", text)
+            self.assertIn("[4.6x30mm AP SX, -1]", text)
+            self.assertIn("[精英防弹背心, -1]", text)
+
+    def test_webhook_keyword_and_dingtalk_feishu_response_validation(self) -> None:
+        from agent.notify import WEBHOOK_KEYWORD, format_webhook_message, parse_webhook_response
+
+        msg = format_webhook_message("特勤处满仓告警", "技术中心(tech) 产物无法领取")
+        self.assertTrue(msg.startswith(f"[{WEBHOOK_KEYWORD}][特勤处满仓告警]"))
+
+        ok_dt, _ = parse_webhook_response(b'{"errcode": 0, "errmsg": "ok"}')
+        self.assertTrue(ok_dt)
+
+        ok_kw, err_kw = parse_webhook_response(b'{"errcode": 310000, "errmsg": "keywords not in content"}')
+        self.assertFalse(ok_kw)
+        self.assertIn("310000", err_kw)
+        self.assertIn(WEBHOOK_KEYWORD, err_kw)
+
+        ok_fs, err_fs = parse_webhook_response(b'{"code": 19024, "msg": "Key Words Not Found"}')
+        self.assertFalse(ok_fs)
+        self.assertIn("19024", err_fs)
+        self.assertIn(WEBHOOK_KEYWORD, err_fs)
+
+        ok_fs0, _ = parse_webhook_response(b'{"StatusCode": 0, "StatusMessage": "success"}')
+        self.assertTrue(ok_fs0)
+
 
 if __name__ == "__main__":
     unittest.main()

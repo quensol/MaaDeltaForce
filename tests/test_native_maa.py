@@ -215,10 +215,10 @@ class NativeMaaTests(unittest.TestCase):
         self.assertFalse(job_plain.succeeded)
         ctrl_plain.touch_down.assert_not_called()
 
-        # 模拟 EnterBlackSiteEntry / CloudStartEntry 在点击「取消」后恢复到可用界面
+        # 模拟 EnterBlackSiteEntry / CloudStartEntry / NativeEnterBlackSiteEntry 在点击「取消」后恢复到可用界面
         ready_ctrl_tmp = StaticImageController(self.ready_craft_img)
         ready_bgr = ready_ctrl_tmp._img.copy()
-        for entry in ("EnterBlackSiteEntry", "CloudStartEntry"):
+        for entry in ("EnterBlackSiteEntry", "CloudStartEntry", "NativeEnterBlackSiteEntry"):
             tasker_entry, _, ctrl_entry = self.make_tasker(self.anticheat_img)
             clicks: list[tuple[int, int]] = []
 
@@ -235,6 +235,27 @@ class NativeMaaTests(unittest.TestCase):
             self.assertTrue(job_entry.succeeded, f"{entry} failed to recover after anti-cheat modal")
             self.assertEqual(len(clicks), 1)
             self.assertTrue(480 <= clicks[0][0] <= 580 and 430 <= clicks[0][1] <= 500, clicks)
+
+    def test_cloud_game_exited_modal_clicks_confirm_not_feedback(self) -> None:
+        exited_img = _make_synthetic_frame(
+            self.temp_dir / "cloud_game_exited.png",
+            [
+                (535, 315, "游戏已退出(3-20003-22005)", 22),
+                (535, 372, "确定", 24),
+                (700, 372, "反馈", 24),
+                (580, 560, "游戏加载中...", 24),
+            ],
+        )
+        tasker, _resource, controller = self.make_tasker(exited_img)
+        detail = tasker.post_task(
+            "CloudStartDismissGameExited",
+            {"CloudStartDismissGameExited": {"post_delay": 0}},
+        ).wait().get()
+        self.assertIsNotNone(detail)
+        self.assertTrue(detail.nodes and detail.nodes[0].recognition.hit)
+        controller.touch_down.assert_called_once()
+        _contact, x, y, _pressure = controller.touch_down.call_args.args
+        self.assertTrue(510 <= x <= 600 and 355 <= y <= 415, (x, y))
 
 
 if __name__ == "__main__":

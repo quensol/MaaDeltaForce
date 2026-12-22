@@ -133,7 +133,7 @@ def download_embed_python() -> Path:
     for url in urls:
         print(f"[Build] 正在下载嵌入式 Python {PYTHON_EMBED_VERSION}: {url}")
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "DeltaForceMaa-Builder/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "MaaDeltaForce-Builder/1.0"})
             with urllib.request.urlopen(req, timeout=60) as resp:
                 data = resp.read()
             if len(data) < 5_000_000:
@@ -288,13 +288,13 @@ def compile_native_launcher(stage_dir: Path) -> Path:
     gcc = shutil.which("gcc")
     windres = shutil.which("windres")
     if not gcc or not windres:
-        raise RuntimeError("未找到 MinGW gcc / windres，无法编译 DeltaForceMaa.exe 启动器")
+        raise RuntimeError("未找到 MinGW gcc / windres，无法编译 MaaDeltaForce.exe 启动器")
 
     BUILD_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     res_obj = BUILD_CACHE_DIR / "launcher_res.o"
-    out_exe = stage_dir / "DeltaForceMaa.exe"
+    out_exe = stage_dir / "MaaDeltaForce.exe"
 
-    print("[Build] 编译原生 Win32 启动器 DeltaForceMaa.exe (内嵌图标 + DPI/UTF-8 Manifest) ...")
+    print("[Build] 编译原生 Win32 启动器 MaaDeltaForce.exe (内嵌图标 + DPI/UTF-8 Manifest) ...")
     subprocess.run(
         [windres, str(LAUNCHER_DIR / "launcher.rc"), "-O", "coff", "-o", str(res_obj)],
         check=True,
@@ -404,13 +404,14 @@ def copy_project_files(stage_dir: Path, version: str) -> None:
 
     # 生成简洁使用说明
     (stage_dir / "使用说明.txt").write_text(
-        "DeltaForceMaa · 三角洲特勤处后台自动化便携版\n"
+        "MaaDeltaForce · 三角洲特勤处自动化便携版\n"
         "=================================================\n\n"
-        "1. 无需安装 Python 或配置任何环境，解压到任意英文/中文路径后，双击 DeltaForceMaa.exe 即可启动。\n"
-        "2. 首次使用请在界面中点击「启动云游戏外壳」，在弹出的浏览器中登录 START 云游戏。\n"
-        "3. 登录完成后即可在主界面点击「启动无人值守循环」或「单次收菜并制造」。\n"
-        "4. 若遇到仓库空间不足，程序将按安全方案 A 跳过满仓制造台并提醒人工清仓（绝不自动售卖物资）。\n"
-        "5. 如部分老旧 Win10 系统提示缺少 WebView2，请从微软官网安装 Edge WebView2 Evergreen 运行时。\n",
+        "1. 无需安装 Python 或配置任何环境，解压到任意路径后，双击 MaaDeltaForce.exe 即可启动。\n"
+        "2. 云游戏模式（推荐后台运行）：点击「启动云游戏外壳」登录 START 云游戏；如需挂多个账号，可在侧边栏「多账号」页新增独立缓存账号并开启轮换。\n"
+        "3. 本地 PC 模式（前台运行）：在「设置」页切换为「本地 PC 客户端」并一键配置 WeGame/官服启动器路径（建议以管理员身份运行）。\n"
+        "4. 就绪后在首页点击「启动无人值守循环」或「单次收菜并制造」即可自动识别工作台等级并按最高时薪制造。\n"
+        "5. 若遇到仓库空间不足，程序将按安全方案跳过满仓工作台并提醒人工清仓（绝不自动售卖物资）。\n"
+        "6. 如部分老旧 Win10 系统提示缺少 WebView2，请从微软官网安装 Edge WebView2 Evergreen 运行时。\n",
         encoding="utf-8",
     )
 
@@ -438,6 +439,8 @@ def create_app_update_archive(stage_dir: Path, update_zip_path: Path) -> None:
         "resource/model/",
         "cloud-shell/cache/",
         "cloud-shell/debug/",
+        "config/accounts/",
+        "config/native_display_backup/",
         "captures/",
         "debug/",
     )
@@ -449,6 +452,7 @@ def create_app_update_archive(stage_dir: Path, update_zip_path: Path) -> None:
         "config/bench_state.json",
         "config/stash_alert.json",
         "config/profit_plan.json",
+        "config/accounts.json",
     }
 
     count = 0
@@ -469,17 +473,17 @@ def create_app_update_archive(stage_dir: Path, update_zip_path: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="构建 DeltaForceMaa Windows 免依赖便携发布包（方案一：嵌入式 Python）")
+    parser = argparse.ArgumentParser(description="构建 MaaDeltaForce Windows 免依赖便携发布包（方案一：嵌入式 Python）")
     parser.add_argument("--version", default="1.0.0", help="发布版本号 (默认: 1.0.0)")
     default_index = "https://pypi.org/simple" if os.environ.get("GITHUB_ACTIONS") else PYPI_MIRROR
     parser.add_argument("--index-url", default=default_index, help="PyPI 镜像源")
     parser.add_argument("--no-zip", action="store_true", help="仅生成便携文件夹，不压缩 .zip")
     args = parser.parse_args()
 
-    stage_name = f"DeltaForceMaa-v{args.version}-win64-portable"
+    stage_name = f"MaaDeltaForce-v{args.version}-win64-portable"
     stage_dir = RELEASE_DIR / stage_name
     zip_path = RELEASE_DIR / f"{stage_name}.zip"
-    app_update_zip = RELEASE_DIR / f"DeltaForceMaa-v{args.version}-app-update.zip"
+    app_update_zip = RELEASE_DIR / f"MaaDeltaForce-v{args.version}-app-update.zip"
 
     if stage_dir.exists():
         print(f"[Build] 清理旧构建目录: {stage_dir}")

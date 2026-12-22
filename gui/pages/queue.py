@@ -143,6 +143,7 @@ class QueuePage(ScrollArea):
         self._queues: dict[str, list[tuple[str, int]]] = {d: [] for d in DEPARTMENTS}
         self._connect_signals()
         self.refresh_theme()
+        self._update_subtitle()
         self._load_from_disk()
         self._select_dep("tech")
 
@@ -154,6 +155,27 @@ class QueuePage(ScrollArea):
         self.btn_del.clicked.connect(self._on_delete_selected)
         self.btn_reload.clicked.connect(self._on_reload)
         self.btn_save.clicked.connect(self._on_save)
+        self.state.accounts_updated.connect(lambda _accs, _aid: self._on_account_changed())
+        self.state.user_config_updated.connect(self._on_external_queue_updated)
+
+    def _on_account_changed(self) -> None:
+        self._update_subtitle()
+        self._load_from_disk()
+        self._render_table()
+
+    def _on_external_queue_updated(self, updates: dict) -> None:
+        if "_account_switched" in updates or "_queue_synced" in updates:
+            self._on_account_changed()
+
+    def _update_subtitle(self) -> None:
+        if not self.state.is_native_mode and len(self.state.accounts) > 1:
+            self.sub_lbl.setText(
+                f"当前账号：{self.state.active_account.name}（独立队列，与其他账号隔离；数量填 -1 表示无限循环）"
+            )
+        else:
+            self.sub_lbl.setText(
+                "编辑 user_config.yaml（当规划模式选择「静态队列」或断网回退时使用；数量填 -1 表示无限循环）"
+            )
 
     def refresh_theme(self) -> None:
         pal = surface_palette()

@@ -55,15 +55,25 @@ def load_user_config(path: Path = USER_CONFIG_PATH) -> dict[str, Any]:
 def get_720p_coords(static_cfg: dict[str, Any]) -> dict[str, Any]:
     raw = static_cfg["departments_coords"]
     dash_720: dict[str, dict[str, Any]] = {}
+    default_level_1080 = {
+        "tech": ([188, 276], [132, 36]),
+        "work": ([538, 276], [132, 36]),
+        "medical": ([188, 628], [132, 36]),
+        "armor": ([538, 628], [132, 36]),
+    }
     for dep, dc in raw["dash_page"].items():
         fx, fy = dc["free"]
         fw, fh = dc["free_size"]
         tx, ty = dc["timmer"]
         tw, th = dc["timmer_size"]
+        def_lv_pos, def_lv_sz = default_level_1080.get(dep, ([fx, max(0, fy - 160)], [132, 36]))
+        lx, ly = dc.get("level", def_lv_pos)
+        lw, lh = dc.get("level_size", def_lv_sz)
         dash_720[dep] = {
             "free_roi": scale_roi(fx, fy, fw, fh, pad=6),
             "click_point": scale_point([fx + fw // 2, fy + fh // 2]),
             "timer_roi": scale_roi(tx, ty, tw, th, pad=6),
+            "level_roi": scale_roi(lx, ly, lw, lh, pad=4),
         }
 
     return {
@@ -118,7 +128,7 @@ def consume_queue_item(department: str, path: Path = USER_CONFIG_PATH) -> None:
             ucfg[key] = None
         elif isinstance(ucfg[key], CommentedSeq):
             for item in ucfg[key]:
-                if isinstance(item, list):
+                if isinstance(item, CommentedSeq):
                     item.fa.set_flow_style()
 
     with path.open("w", encoding="utf-8") as f:
@@ -156,6 +166,26 @@ def parse_remain_seconds(time_text: str | None) -> int | None:
         return None
     hh, mm, ss = int(m.group(1)), int(m.group(2)), int(m.group(3))
     return hh * 3600 + mm * 60 + ss
+
+
+def parse_workbench_level(level_text: str | None) -> int | None:
+    """
+    解析特勤处主页面制造台卡片上的等级文字（如 'Lv.3' / 'Lv.1' / 'Lv.0' / '未解锁' / '未建造'）。
+    返回 0..3；无法可靠识别时返回 None（调用方回退到配置等级，避免误跳过）。
+    """
+    cleaned = normalize_ocr_text(level_text or "")
+    if not cleaned:
+        return None
+    if any(kw in cleaned for kw in ("未解锁", "未建造", "待建造", "暂未")):
+        return 0
+    m = re.search(r"(?:[lLiI1][vV])\s*[\.\s:：]?\s*([0-9])", cleaned)
+    if m:
+        val = int(m.group(1))
+        return max(0, min(3, val))
+    m_cn = re.search(r"([0-3])\s*级", cleaned)
+    if m_cn:
+        return int(m_cn.group(1))
+    return None
 
 
 def parse_price(price_text: str | None) -> int | None:

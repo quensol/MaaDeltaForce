@@ -29,38 +29,42 @@
   </p>
 
 基于 [MaaFramework](https://github.com/MaaXYZ/MaaFramework) 强力驱动！  
-免装游戏本体 · 720p 后台云游戏收菜 · 实时最高时薪制造 · 开源免费 🎉
+云游戏后台多账号收菜 · 本地 PC 端前台收菜 · 实时最高时薪制造 · 开源免费 🎉
 
 </div>
 
 > [!Caution]
 > 本项目**完全免费开源**，请务必仅从 [GitHub Releases](https://github.com/quensol/MaaDeltaForce/releases) 等官方渠道下载（每个版本均提供 `SHA256SUMS.txt` 校验文件）。切勿轻信任何二次打包、收费代售或第三方网盘来源，谨防捆绑木马或使用过期版本。
 
+> [!Important]
+> **更新与反馈渠道说明**：应腾讯方面要求，MaaDeltaForce 不再在 B 站等视频及社交平台进行宣传或发布动态。后续所有版本更新与公告将统一在 [GitHub Releases](https://github.com/quensol/MaaDeltaForce/releases) 发布（软件内亦可直接检查更新并一键增量热更）；如遇使用问题或有功能建议，请通过软件内「反馈」功能或 [GitHub Issues](https://github.com/quensol/MaaDeltaForce/issues) 提交。
+
 > [!Tip]
-> 本项目正处于持续迭代中，内置**一键增量自动更新**与**软件内脱敏反馈**功能：
->
-> - 遇到识别异常或功能建议，可直接在软件侧边栏点击「反馈」一键提交（自动脱敏、国内直连、无需 GitHub 账号），也可以前往 [GitHub Issues](https://github.com/quensol/MaaDeltaForce/issues) 反馈；
-> - 欢迎各路大佬提交 PR，一起把 MaaDeltaForce 做得更稳、更好用！
+> 本项目正处于持续迭代中，内置**一键增量自动更新**与**软件内脱敏反馈**功能（自动脱敏、国内直连、无需 GitHub 账号），欢迎各路大佬提交 PR，一起把 MaaDeltaForce 做得更稳、更好用！
 
 ---
 
 ## ✨ 功能一览
 
-- ☁️ **免装本体 · 真后台运行不抢键鼠**
-  - 内置轻量 720p 腾讯 START 云游戏外壳（Edge WebView2），通过 Win32 `PrintWindow` 后台抓帧 + `PostMessage` 后台交互运行；
-  - 无需安装几十 GB 的游戏本体，公司电脑或轻薄本也能直接收菜，挂机时正常办公、刷剧、打别的游戏互不干扰；
+- ☁️ **云游戏真后台收菜 · 支持多账号自动轮换**
+  - 内置轻量 720p 腾讯 START 云游戏外壳（Edge WebView2），通过 Win32 `PrintWindow` 后台抓帧 + `PostMessage` 后台交互运行，挂机时正常办公、刷剧、打别的游戏互不干扰；
+  - 支持在「多账号」页面创建多个云游戏账号，独立隔离 WebView2 登录缓存、制造队列、利润等级与排除清单；开启多账号轮换后自动按最早完工时间排程并统一休眠省时长；
   - 严格隔离 `DeltaForce CloudShell` 窗口标题，与 MaaEnd 等其他云游戏助手同时运行时互不冲突。
+- 🖥️ **本地 PC 客户端（国服）支持 · 防截屏悬浮日志窗**
+  - 支持直连本地《三角洲行动》国服客户端，自动发现 WeGame / 官服启动器、检测 UIPI 管理员权限并隔离探测最佳截图后端（`FramePool` 异常自动降级 `DXGI` / `GDI` / `PrintWindow`）；
+  - 启动前自动检查低分辨率独占全屏配置，必要时备份 `GameUserSettings.ini` 并临时切为窗口化，退出后自动无损还原；等待期间支持最小化挂机或自动关游戏省电；
+  - 内置本地模式专属**战术悬浮日志窗**，硬件级防截屏穿透（`WDA_EXCLUDEFROMCAPTURE`）+ 运行中自动鼠标穿透，支持记忆位置与精简折叠，实时掌握 4 制造台状态。
 - 🚀 **全流程自动进特勤处**
-  - 启动任务时自动拉起/连接 START 云游戏窗口，自动处理启动、加载、排队、进入烽火地带、跳过活动弹窗与 3D 备战室，直达特勤处制造页面。
-- 📈 **联机实时最高时薪 & 自动顺延**
-  - 接入 [moligod.com](https://moligod.com/) 实时特勤处制造行情，自动计算 **技术中心 / 工作台 / 制药台 / 防具台** 每小时净利最高的产品，完整适配新版「一键补齐清单」自动开造；
-  - 遇到未解锁、等级不足或市场买不到的条目时自动持久化排除并顺延下一个备选；同时支持自定义静态制造队列。
-- ⏱️ **无人值守循环 & 自动退游省时长**
-  - 开启「无人值守循环」后，4 个工作台造完只要距离下次收菜超过设定阈值（默认 `10 分钟`），自动通过 `Shift+Tab` 安全退出云游戏释放云游戏时长；
-  - 快完工前（默认提前 `2.5 分钟`）自动重连上线收菜，轻松实现一天三收且不心疼云游戏时长；倒计时按绝对时间戳持久化，重启或休眠恢复后依旧准确。
+  - 启动任务时自动拉起/连接云游戏外壳或本地游戏启动器，自动处理启动、加载、排队、反作弊预启动提示、进入烽火地带、跳过活动弹窗与 3D 备战室，直达特勤处制造页面。
+- 📈 **联机实时最高时薪 · 自动识别工作台等级**
+  - 接入 [moligod.com](https://moligod.com/) 实时特勤处制造行情，每轮规划前通过 PP-OCRv6 自动扫描 **技术中心 / 工作台 / 制药台 / 防具台** 当前等级（`Lv.0`–`Lv.3`），按实际等级过滤配方并折算真实时薪，自动跳过 `Lv.0` 未建造工作台；
+  - 完整适配新版「一键补齐清单」自动开造，遇到未解锁或市场买不到的条目自动持久化排除并顺延下一个备选；同时支持自定义静态制造队列。
+- ⏱️ **无人值守循环 & 自动退游省时长 / 省电**
+  - 开启「无人值守循环」后，4 个工作台造完只要距离下次收菜超过设定阈值（云游戏默认 `10 分钟`，本地端可选开启），自动安全退出游戏并释放云游戏外壳或系统功耗；
+  - 快完工前（云游戏默认提前 `2.5 分钟`）自动重连/拉起上线收菜，倒计时按绝对时间戳持久化，重启或休眠恢复后依旧准确。
 - 🛡️ **零仓库售卖 & 满仓安全保护**
   - 软件**不包含任何进入仓库和售卖物品的逻辑**；
-  - 领取产物时实时监测瞬时「仓库空间不足」提示，遇到爆仓只会自动跳过满仓工作台并继续其余部门，同时支持本地告警与飞书 / 钉钉 / 通用 Webhook 推送提醒手动清仓。
+  - 领取产物时实时监测瞬时「仓库空间不足」提示，遇到爆仓只会自动跳过满仓工作台并继续其余部门，同时支持本地告警与飞书 / 钉钉 / 企业微信 / 通用 Webhook 推送（统一携带 `[maa]` 关键词前缀并校验业务返回码）提醒手动清仓。
 - 🖥️ **Windows 11 Fluent 桌面控制台**
   - 基于 `PySide6-Fluent-Widgets` 构建，提供总览仪表盘、4 制造台实时倒计时、4 档实时画面预览（最高 `每 1/3 秒` 进程内毫秒级抓帧，零写盘）、实时收益榜、可视化队列编辑器、面向普通用户的可读中文日志与系统托盘驻留。
 - 🧭 **新手引导 · 秒级增量热更 · 一键脱敏反馈**
@@ -77,16 +81,16 @@
 无需安装 Python，无需配置任何环境，解压即用：
 
 1. 前往 [GitHub Releases](https://github.com/quensol/MaaDeltaForce/releases/latest) 下载最新版本：
-   - **便携版（推荐）**：`DeltaForceMaa-vX.Y.Z-win64-portable.zip`，解压到任意无中文/权限限制目录后双击 **`DeltaForceMaa.exe`**；
-   - **安装版**：`DeltaForceMaa-Setup-vX.Y.Z.exe`，按向导安装即可。
+   - **便携版（推荐）**：`MaaDeltaForce-vX.Y.Z-win64-portable.zip`，解压到任意无中文/权限限制目录后双击 **`MaaDeltaForce.exe`**；
+   - **安装版**：`MaaDeltaForce-Setup-vX.Y.Z-win64.exe`，按向导安装即可。
 2. 首次启动会弹出 6 步新手引导，按提示点击「启动云游戏外壳」，在弹出的 720p 腾讯 START 云游戏窗口中登录你的游戏账号（登录态会自动保存在本地）。
 3. 回到控制台点击「**启动无人值守循环**」或「**单次收菜并制造**」即可全自动运行。
 
 ### 💡 运行环境要求
 
 - **操作系统**：Windows 10 / Windows 11（64 位）
-- **运行组件**：系统自带 Microsoft Edge WebView2 Runtime（Win10/11 默认已安装）
-- **账号要求**：拥有腾讯 START 云游戏《三角洲行动》国服登录资格
+- **云游戏模式**：系统自带 Microsoft Edge WebView2 Runtime（Win10/11 默认已安装），拥有腾讯 START 云游戏《三角洲行动》国服登录资格
+- **本地 PC 模式**：已安装《三角洲行动》国服客户端（WeGame 或官服启动器），建议以管理员身份运行本软件并使用 16:9 分辨率
 
 ---
 
@@ -95,7 +99,7 @@
 <details>
 <summary><strong>🤔 找不到怎么启动 / 可以直接 git clone 跑吗？</strong></summary>
 
-普通用户请直接前往 [Releases](https://github.com/quensol/MaaDeltaForce/releases/latest) 下载打包好的便携版 `.zip` 或安装包 `.exe`，解压后双击 `DeltaForceMaa.exe` 即可；仅在需要参与开发或自行构建时再克隆源码仓库。
+普通用户请直接前往 [Releases](https://github.com/quensol/MaaDeltaForce/releases/latest) 下载打包好的便携版 `.zip` 或安装包 `.exe`，解压后双击 `MaaDeltaForce.exe` 即可；仅在需要参与开发或自行构建时再克隆源码仓库。
 
 </details>
 
@@ -163,10 +167,10 @@ uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 需要已安装 `uv` 与 MinGW-w64（`gcc` / `windres`）：
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 tools\build_release.py --version 1.0.2
+.\.venv\Scripts\python.exe -X utf8 tools\build_release.py --version 1.0.4
 ```
 
-产物输出至 `release\` 目录，包含完整便携包 `DeltaForceMaa-vX.Y.Z-win64-portable.zip` 与轻量增量热更包 `DeltaForceMaa-vX.Y.Z-app-update.zip`。如需构建标准安装包，可使用 Inno Setup 6 编译 [DeltaForceMaa.iss](tools/installer/DeltaForceMaa.iss)。
+产物输出至 `release\` 目录，包含完整便携包 `MaaDeltaForce-vX.Y.Z-win64-portable.zip` 与轻量增量热更包 `MaaDeltaForce-vX.Y.Z-app-update.zip`。如需构建标准安装包，可使用 Inno Setup 6 编译 [MaaDeltaForce.iss](tools/installer/MaaDeltaForce.iss)。
 
 ### 3. 项目目录结构
 

@@ -17,8 +17,18 @@ from maa.resource import Resource
 from maa.tasker import Tasker
 from maa.toolkit import Toolkit
 
+from agent.accounts import DEFAULT_ACCOUNT_ID, get_account_paths, normalize_account_id
+from agent.native_client import (
+    NATIVE_GAME_CLASS_REGEX,
+    NATIVE_GAME_WINDOW_REGEX,
+    find_native_game_window,
+)
 from cdp_controller import CdpCloudController
-from maa_runner import find_target_hwnd
+from maa_runner import (
+    _load_gui_native_defaults,
+    create_native_controller,
+    find_target_hwnd,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -31,15 +41,30 @@ def main() -> int:
                 stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
             except Exception:
                 pass
-    parser = argparse.ArgumentParser(description="使用 MaaFramework 后台截图并输出 720p OCR 坐标（支持 prod / dev 隔离）")
+    native_defaults = _load_gui_native_defaults()
+    parser = argparse.ArgumentParser(description="使用 MaaFramework 截图并输出 720p OCR 坐标（支持云游戏与本地 PC 端）")
     parser.add_argument("tag", nargs="?", default="screen", help="截图命名前缀（如 mode_select / lobby / popup）")
     parser.add_argument("--env", choices=["prod", "dev"], default="prod", help="环境：prod 默认 Win32，dev 默认 CDP 9229")
+    parser.add_argument("--account", default=DEFAULT_ACCOUNT_ID, help="云游戏账号 ID（默认 default）")
     parser.add_argument("--controller", choices=["cloud", "cdp", "native"], default=None, help="覆盖控制器类型")
     parser.add_argument("--cdp-port", type=int, default=9229, help="CDP 调试端口 (默认: 9229)")
+    parser.add_argument(
+        "--native-screencap",
+        choices=["auto", "framepool", "dxgi", "gdi", "printwindow"],
+        default=str(native_defaults["native_screencap"]),
+        help="本地 PC 客户端截图后端 (默认: auto)",
+    )
+    parser.add_argument(
+        "--native-window-regex",
+        default=str(native_defaults["native_window_regex"]),
+        help="本地 PC 游戏窗口标题正则 (默认: 三角洲行动)",
+    )
     parser.add_argument("--no-ocr", action="store_true", help="仅截图，不运行全屏 OCR 扫描")
     args = parser.parse_args()
 
-    captures_dir = PROJECT_ROOT / "captures" / ("dev" if args.env == "dev" else "")
+    account_id = normalize_account_id(args.account)
+    acc_paths = get_account_paths(account_id, env_name=args.env)
+    captures_dir = acc_paths.captures_dir
     captures_dir.mkdir(parents=True, exist_ok=True)
     log_dir = PROJECT_ROOT / "debug" / args.env
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -51,8 +76,11 @@ def main() -> int:
     if ctrl_mode == "cdp":
         print(f"[Capture][{args.env.upper()}] 通过 CDP 连接 127.0.0.1:{args.cdp_port}")
         ctrl = CdpCloudController(host="127.0.0.1", port=args.cdp_port)
+        ctrl.set_screenshot_target_short_side(720)
+        if not ctrl.post_connection().wait().succeeded:
+            raise RuntimeError("MaaFramework 控制器连接失败")
     elif ctrl_mode == "cloud":
-        win_regex = r"^DeltaForce CloudShell \[DEV\]$" if args.env == "dev" else r"^DeltaForce CloudShell$"
+        win_regex = acc_paths.shell_window_regex
         hwnd, cls, title = find_target_hwnd(r"^MaaEnd\.CloudShell$", win_regex)
         print(f"[Capture][{args.env.upper()}] 已匹配窗口: HWND={hwnd}, class={cls!r}, title={title!r}")
         ctrl = Win32Controller(
@@ -61,19 +89,23 @@ def main() -> int:
             mouse_method=MaaWin32InputMethodEnum.PostMessage,
             keyboard_method=MaaWin32InputMethodEnum.PostMessage,
         )
+        ctrl.set_screenshot_target_short_side(720)
+        if not ctrl.post_connection().wait().succeeded:
+            raise RuntimeError("MaaFramework 控制器连接失败")
     else:
-        hwnd, cls, title = find_target_hwnd(r"^UnrealWindow$", r"三角洲行动")
-        print(f"[Capture][{args.env.upper()}] 已匹配窗口: HWND={hwnd}, class={cls!r}, title={title!r}")
-        ctrl = Win32Controller(
-            hWnd=hwnd,
-            screencap_method=MaaWin32ScreencapMethodEnum.DXGI_DesktopDup_Window,
-            mouse_method=MaaWin32InputMethodEnum.Seize,
-            keyboard_method=MaaWin32InputMethodEnum.Seize,
+        win_regex = str(args.native_window_regex or NATIVE_GAME_WINDOW_REGEX)
+        win = find_native_game_window(NATIVE_GAME_CLASS_REGEX, win_regex)
+        if win is None:
+            find_target_hwnd(NATIVE_GAME_CLASS_REGEX, win_regex)
+            raise RuntimeError("未找到本地《三角洲行动》游戏窗口")
+        ctrl, _sc_name, _win = create_native_controller(
+            win,
+            screencap_mode=str(args.native_screencap),
+            input_mode=str(native_defaults["native_input"]),
+            dry_run=True,
+            focus_before_action=False,
+            env_tag=args.env.upper(),
         )
-
-    ctrl.set_screenshot_target_short_side(720)
-    if not ctrl.post_connection().wait().succeeded:
-        raise RuntimeError("MaaFramework 控制器连接失败")
 
     img_720 = ctrl.post_screencap().wait().get()
     if img_720 is None:

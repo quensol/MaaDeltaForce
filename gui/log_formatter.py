@@ -41,7 +41,7 @@ _RE_CLAIM_START = re.compile(r"收取\s+(\S+)\s+完成物品")
 _RE_CLAIM_OK = re.compile(r"(\S+)\s+领取成功")
 _RE_SLEEP_EXIT = re.compile(r"休眠\s+([0-9:]+).*?预计\s+([0-9:]+)")
 _RE_SLEEP_KEEP = re.compile(r"等待\s+([0-9:]+).*?预计\s+([0-9:]+)")
-_RE_STRIP_PREFIX = re.compile(r"^\[(?:GUI|MaaCraft|ProfitPlan|CDP|Runner(?:\]\[(?:DEV|PROD))?)\]\s*")
+_RE_STRIP_PREFIX = re.compile(r"^\[(?:GUI|MaaCraft|ProfitPlan|CDP|Runner(?:\]\[(?:DEV|PROD|MultiAccount))?)\]\s*")
 
 
 def format_log_entry(raw_line: str) -> LogEntry:
@@ -65,19 +65,49 @@ def format_log_entry(raw_line: str) -> LogEntry:
         label, code = m.group(1), int(m.group(2))
         if code == 0:
             return LogEntry(ts, "success", f"✓ 任务完成：{label}", text)
+        if code in (-1073741819, 3221225477):
+            return LogEntry(
+                ts,
+                "error",
+                f"✗ 任务异常崩溃：{label}（底层截图组件 0xC0000005 访问冲突，建议重试或在设置页将本地截图后端设为 DXGI）",
+                text,
+            )
         return LogEntry(ts, "warning", f"■ 任务已结束：{label}", text)
 
     # 3. 窗口与外壳连接
+    if "[Runner][MultiAccount]" in text:
+        cleaned_ma = _RE_STRIP_PREFIX.sub("", text).strip()
+        if "❌" in cleaned_ma:
+            return LogEntry(ts, "error", cleaned_ma, text)
+        if "⚠️" in cleaned_ma:
+            return LogEntry(ts, "warning", cleaned_ma, text)
+        if "✓" in cleaned_ma:
+            return LogEntry(ts, "success", cleaned_ma, text)
+        if "切换至账号" in cleaned_ma or "启动多账号" in cleaned_ma:
+            return LogEntry(ts, "phase", f"⇄ {cleaned_ma}", text)
+        return LogEntry(ts, "info", cleaned_ma, text)
     if "休眠结束，正在自动唤醒云游戏外壳" in text:
         return LogEntry(ts, "phase", "休眠结束，正在自动唤醒云游戏窗口并准备下一轮收菜...", text)
+    if "休眠结束，正在自动启动本地游戏" in text:
+        return LogEntry(ts, "phase", "休眠结束，正在自动启动本地游戏客户端并准备下一轮收菜...", text)
     if "检测到云游戏外壳失联" in text:
         return LogEntry(ts, "warning", "检测到云游戏窗口已关闭或失联，正在自动重新拉起并重连...", text)
+    if "检测到本地游戏窗口失联" in text:
+        return LogEntry(ts, "warning", "检测到本地游戏窗口已关闭或失联，正在尝试恢复并重连...", text)
     if "已匹配云游戏外壳窗口" in text or text.startswith("[CDP] 已连接"):
         return LogEntry(ts, "info", "已连接云游戏窗口", text)
     if "已匹配本地游戏窗口" in text:
-        return LogEntry(ts, "info", "已连接本地游戏客户端", text)
+        return LogEntry(ts, "info", _RE_STRIP_PREFIX.sub("", text).strip(), text)
+    if "本地客户端控制器就绪" in text:
+        return LogEntry(ts, "success", _RE_STRIP_PREFIX.sub("", text).strip(), text)
+    if "检测到低分辨率全屏冲突" in text:
+        return LogEntry(ts, "success", _RE_STRIP_PREFIX.sub("", text).strip(), text)
+    if "Windows UIPI" in text or "以管理员身份重启" in text:
+        return LogEntry(ts, "error", _RE_STRIP_PREFIX.sub("", text).strip(), text)
     if "未检测到云游戏外壳窗口，正在自动启动" in text or "未检测到 CDP 云游戏外壳" in text:
         return LogEntry(ts, "info", "未检测到云游戏窗口，正在自动启动（720p）...", text)
+    if "未检测到本地游戏窗口，正在自动启动本地客户端" in text:
+        return LogEntry(ts, "info", "未检测到本地游戏窗口，正在自动启动本地客户端...", text)
     if "云游戏外壳已启动，等待页面加载" in text:
         return LogEntry(ts, "info", "云游戏窗口已打开，正在加载页面...", text)
     if "缺失核心组件 MaaToolkit.dll" in text or "加载底层核心组件失败" in text:
@@ -90,11 +120,22 @@ def format_log_entry(raw_line: str) -> LogEntry:
             text,
         )
     if "未找到目标窗口" in text:
+        if "UnrealWindow" in text or "三角洲行动" in text or "本地客户端" in text:
+            return LogEntry(
+                ts,
+                "error",
+                "未检测到运行中的《三角洲行动》本地客户端窗口，请先启动游戏或在设置页配置启动器路径",
+                text,
+            )
         return LogEntry(ts, "error", "未检测到运行中的云游戏窗口，请先点击「启动云游戏外壳」", text)
     if "[CDP] 连接失败" in text or "控制器连接失败" in text:
+        if "本地客户端" in text:
+            return LogEntry(ts, "error", "无法连接本地客户端窗口，请确认游戏未最小化且具备管理员权限", text)
         return LogEntry(ts, "error", "无法连接云游戏窗口，请确认云游戏浏览器已打开", text)
 
     # 4. 实时行情摘要
+    if "已识别各制造台等级：" in text:
+        return LogEntry(ts, "plan", _RE_STRIP_PREFIX.sub("", text).strip(), text)
     if "[ProfitPlan] 快照时间:" in text:
         m = _RE_PROFIT_SNAP.search(text)
         snap = m.group(1).strip() if m else "--"
@@ -153,9 +194,23 @@ def format_log_entry(raw_line: str) -> LogEntry:
     if m:
         return LogEntry(ts, "warning", f"⚠ 「{m.group(1).strip()}」暂未满足解锁条件（{m.group(2).strip()}），已自动跳过", text)
 
-    # 7. 省时长休眠与保活
+    # 7. 省时长/省功耗休眠与保活
     m = _RE_SLEEP_EXIT.search(text)
     if m:
+        if "本地游戏" in text:
+            return LogEntry(
+                ts,
+                "success",
+                f"已关闭本地游戏省功耗，将在 {m.group(2)} 自动启动并收菜（休眠 {m.group(1)}）",
+                text,
+            )
+        if "多账号全部制造中" in text:
+            return LogEntry(
+                ts,
+                "success",
+                f"多账号全部制造中，已关闭云游戏省时长，将在 {m.group(2)} 自动唤醒最早完工账号（休眠 {m.group(1)}）",
+                text,
+            )
         if "关闭外壳" in text:
             return LogEntry(
                 ts,
@@ -166,6 +221,8 @@ def format_log_entry(raw_line: str) -> LogEntry:
         return LogEntry(ts, "success", f"已退出云游戏省时长，将在 {m.group(2)} 自动重连收菜（休眠 {m.group(1)}）", text)
     m = _RE_SLEEP_KEEP.search(text)
     if m:
+        if "本地 PC" in text:
+            return LogEntry(ts, "info", f"本地 PC 等待中：将在 {m.group(2)} 自动唤醒收菜（剩余 {m.group(1)}）", text)
         return LogEntry(ts, "info", f"等待中：将在 {m.group(2)} 开始下一轮收菜（剩余 {m.group(1)}）", text)
 
     # 8. 通用清洗：去除内部英文标签前缀

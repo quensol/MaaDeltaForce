@@ -274,24 +274,32 @@ departments_coords:
       free_size: [80,36]
       timmer: [164, 474]
       timmer_size: [98, 26]
+      level: [188, 276]
+      level_size: [132, 36]
 
     work:
       free: [592, 436]
       free_size: [80,36]
       timmer: [518, 474]
       timmer_size: [98, 26]
+      level: [538, 276]
+      level_size: [132, 36]
 
     medical:
       free: [240, 788]
       free_size: [80,36]
       timmer: [164, 826]
       timmer_size: [98, 26]
+      level: [188, 628]
+      level_size: [132, 36]
 
     armor:
       free: [592, 788]
       free_size: [80,36]
       timmer: [518, 826]
       timmer_size: [98, 26]
+      level: [538, 628]
+      level_size: [132, 36]
 
   standard_screen: [1920, 1080]
   list_black_spot: [110, 540]

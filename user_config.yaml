@@ -1,4 +1,4 @@
-# DeltaForceMaa 静态制造队列与自动化参数配置
+# MaaDeltaForce 静态制造队列与自动化参数配置
 # 说明：
 # - 仅支持 16:9 分辨率（自动缩放到 MaaFramework 720p 统一坐标）
 # - 队列格式为 [物品名称, 数量]，其中 -1 表示无限循环制造
@@ -22,5 +22,9 @@ auto_exit_cloud_on_wait: true
 cloud_exit_min_wait: 600
 cloud_wake_lead_seconds: 150
 cloud_keepalive_interval: 180
+auto_exit_native_on_wait: false
+native_exit_min_wait: 1200
+native_wake_lead_seconds: 180
+native_keepalive_interval: 0
 stash_full_retry_interval: 1800
 notify_webhook_url: ""

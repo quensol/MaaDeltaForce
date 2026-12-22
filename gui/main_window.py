@@ -25,6 +25,8 @@ from qfluentwidgets import (
 from agent.updater import UpdateInfo, launch_installer_update, launch_portable_update_script
 from gui.coach_marks import CoachMarkStep, CoachMarksOverlay
 from gui.feedback_dialog import FeedbackDialog
+from gui.native_overlay import NativeLogOverlay
+from gui.pages.accounts import AccountsPage
 from gui.pages.dashboard import DashboardPage
 from gui.pages.logs import LogPage
 from gui.pages.profit import ProfitPage
@@ -75,7 +77,7 @@ class CloseConfirmDialog(MessageBoxBase):
 
 
 class MainWindow(MSFluentWindow):
-    """DeltaForceMaa Windows 11 Fluent 主窗口。"""
+    """MaaDeltaForce Windows 11 Fluent 主窗口。"""
 
     def __init__(self) -> None:
         super().__init__()
@@ -89,7 +91,7 @@ class MainWindow(MSFluentWindow):
         self._apply_theme(str(self.state.gui_settings.get("theme", "dark")))
         setThemeColor(str(self.state.gui_settings.get("accent_color", ACCENT_COLOR)))
 
-        self.setWindowTitle("DeltaForceMaa · 特勤处自动化控制台")
+        self.setWindowTitle("MaaDeltaForce · 特勤处自动化控制台")
         self.app_icon = build_app_icon(64)
         self.setWindowIcon(self.app_icon)
         self.resize(1220, 820)
@@ -97,16 +99,19 @@ class MainWindow(MSFluentWindow):
 
         # Sub-pages
         self.dashboard_page = DashboardPage(self.state, self)
+        self.accounts_page = AccountsPage(self.state, self)
         self.profit_page = ProfitPage(self.state, self)
         self.queue_page = QueuePage(self.state, self)
         self.log_page = LogPage(self.state, self)
         self.settings_page = SettingsPage(self.state, self)
+        self.native_overlay = NativeLogOverlay(self.state)
 
         self._init_navigation()
         self._init_tray()
         self._connect_signals()
         self._center_on_screen()
         self._coach_overlay: CoachMarksOverlay | None = None
+        self.native_overlay.restore_session_state()
 
         # 首次使用时自动展示新手教学 Coach Marks
         if not bool(self.state.gui_settings.get("onboarding_completed", False)):
@@ -118,6 +123,7 @@ class MainWindow(MSFluentWindow):
 
     def _init_navigation(self) -> None:
         self.addSubInterface(self.dashboard_page, FluentIcon.HOME, "总览")
+        self.addSubInterface(self.accounts_page, FluentIcon.PEOPLE, "账号")
         self.addSubInterface(self.profit_page, FluentIcon.MARKET, "收益榜")
         self.addSubInterface(self.queue_page, FluentIcon.EDIT, "队列")
         self.addSubInterface(self.log_page, FluentIcon.COMMAND_PROMPT, "日志")
@@ -139,17 +145,20 @@ class MainWindow(MSFluentWindow):
 
     def _init_tray(self) -> None:
         self.tray_icon = QSystemTrayIcon(self.app_icon, self)
-        self.tray_icon.setToolTip("DeltaForceMaa · 特勤处自动化控制台")
+        self.tray_icon.setToolTip("MaaDeltaForce · 特勤处自动化控制台")
 
         menu = QMenu(self)
         act_show = QAction("显示主界面", self)
         act_show.triggered.connect(self._restore_from_tray)
+        act_overlay = QAction("显示 / 隐藏悬浮日志", self)
+        act_overlay.triggered.connect(self._on_toggle_native_overlay)
         act_stop = QAction("停止当前任务", self)
         act_stop.triggered.connect(self.state.stop_maa_task)
         act_quit = QAction("彻底退出", self)
         act_quit.triggered.connect(self._quit_app)
 
         menu.addAction(act_show)
+        menu.addAction(act_overlay)
         menu.addAction(act_stop)
         menu.addSeparator()
         menu.addAction(act_quit)
@@ -160,12 +169,52 @@ class MainWindow(MSFluentWindow):
 
     def _connect_signals(self) -> None:
         self.state.toast_requested.connect(self._show_toast)
+        self.state.relaunch_admin_requested.connect(lambda: self._quit_app(restore_display=False))
         self.state.update_check_finished.connect(self._on_update_check_finished)
         self.state.update_check_failed.connect(self._on_update_check_failed)
         self.dashboard_page.jump_to_logs.connect(lambda: self.switchTo(self.log_page))
+        self.dashboard_page.jump_to_settings.connect(lambda: self.switchTo(self.settings_page))
+        self.dashboard_page.jump_to_accounts.connect(lambda: self.switchTo(self.accounts_page))
+        self.accounts_page.start_multi_rotation_requested.connect(self._on_start_multi_rotation_from_page)
+        self.dashboard_page.toggle_native_overlay_requested.connect(self._on_toggle_native_overlay)
+        self.native_overlay.visibility_changed.connect(self.dashboard_page.set_native_overlay_visible)
+        self.native_overlay.visibility_changed.connect(self.settings_page.set_native_overlay_visible)
         self.log_page.feedback_requested.connect(self._open_feedback_dialog)
         self.settings_page.theme_changed.connect(self._on_theme_changed)
         self.settings_page.replay_onboarding_requested.connect(self.start_onboarding)
+        self.settings_page.preview_native_overlay_requested.connect(self._on_toggle_native_overlay)
+        self.settings_page.reset_native_overlay_pos_requested.connect(self._on_reset_native_overlay_pos)
+
+    def _on_start_multi_rotation_from_page(self) -> None:
+        enabled_cnt = sum(1 for a in self.state.accounts if a.enabled)
+        if enabled_cnt <= 0:
+            self._show_toast("warning", "未启用轮换账号", "请先勾选至少 1 个「参与轮换」的云游戏账号")
+            return
+        self.state.save_gui_settings({"cloud_multi_account_rotation": True})
+        self.switchTo(self.dashboard_page)
+        self.state.start_maa_task(
+            "BlackSiteProfitLoopEntry",
+            f"云游戏多账号轮换 ({enabled_cnt} 账号)",
+            multi_account=True,
+        )
+
+    def _on_toggle_native_overlay(self) -> None:
+        if not self.state.is_native_mode:
+            self._show_toast("info", "仅本地 PC 模式可用", "请先将运行方式切换为「本地 PC 端」再打开悬浮日志窗")
+            return
+        shown = self.native_overlay.toggle_manual_overlay()
+        if shown:
+            self._show_toast(
+                "info",
+                "已显示悬浮日志窗",
+                "拖动空白处可调整位置（自动保存）；任务运行期间将自动对截屏隐藏并鼠标穿透",
+            )
+
+    def _on_reset_native_overlay_pos(self) -> None:
+        self.native_overlay.reset_position()
+        if self.state.is_native_mode and not self.native_overlay.isVisible():
+            self.native_overlay.show_overlay(manual=True, persist=True)
+        self._show_toast("success", "已重置悬浮窗位置", "悬浮日志窗已恢复至主屏右上角默认位置")
 
     def _open_feedback_dialog(self) -> None:
         dlg = FeedbackDialog(self.state, self)
@@ -183,10 +232,10 @@ class MainWindow(MSFluentWindow):
 
         return [
             CoachMarkStep(
-                title="第一步：启动后台云游戏并登录",
+                title="第一步：选择云游戏或本地 PC 端",
                 description=(
-                    "首次使用请先点击「启动云游戏外壳」，在弹出的 720p 窗口中登录你的 START 云游戏账号。"
-                    "登录态会自动保存，之后启动挂机时也会自动拉起窗口，全程不占用键鼠。"
+                    "支持「后台云游戏」与「本地 PC 端」两种方式：云游戏点击这里打开 720p 外壳登录，全程不抢键鼠；"
+                    "若使用本地国服客户端，可在左侧切换为「本地 PC 端」并建议以管理员身份运行（16:9 窗口化/无边框）。"
                 ),
                 target_getter=lambda: dp.btn_shell,
                 before_show=go_dash,
@@ -314,6 +363,8 @@ class MainWindow(MSFluentWindow):
             self._force_quit = True
             if self.state.is_running:
                 self.state.stop_maa_task()
+            self.state.cleanup_display_backup_on_exit()
+            self.native_overlay.close()
             self.tray_icon.hide()
             path = Path(payload_path)
             if apply_mode == "installer":
@@ -337,6 +388,7 @@ class MainWindow(MSFluentWindow):
     def _on_theme_changed(self, mode: str) -> None:
         self._apply_theme(mode)
         self.dashboard_page.refresh_theme()
+        self.accounts_page.refresh_theme()
         self.profit_page.refresh_theme()
         self.queue_page.refresh_theme()
         self.log_page.refresh_theme()
@@ -395,10 +447,13 @@ class MainWindow(MSFluentWindow):
             2500,
         )
 
-    def _quit_app(self) -> None:
+    def _quit_app(self, *, restore_display: bool = True) -> None:
         self._force_quit = True
         if self.state.is_running:
             self.state.stop_maa_task()
+        if restore_display:
+            self.state.cleanup_display_backup_on_exit()
+        self.native_overlay.close()
         self.tray_icon.hide()
         QApplication.quit()
 
@@ -406,6 +461,7 @@ class MainWindow(MSFluentWindow):
         if self._force_quit:
             if self.state.is_running:
                 self.state.stop_maa_task()
+            self.native_overlay.close()
             self.tray_icon.hide()
             super().closeEvent(event)
             return
@@ -421,7 +477,7 @@ class MainWindow(MSFluentWindow):
                 if chosen == "tray":
                     self._minimize_to_tray()
                 else:
-                    self._quit_app()
+                    self._quit_app(restore_display=True)
             return
 
         if action == "tray":
@@ -431,5 +487,7 @@ class MainWindow(MSFluentWindow):
 
         if self.state.is_running:
             self.state.stop_maa_task()
+        self.state.cleanup_display_backup_on_exit()
+        self.native_overlay.close()
         self.tray_icon.hide()
         super().closeEvent(event)

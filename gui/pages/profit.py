@@ -58,8 +58,8 @@ class ProfitPage(ScrollArea):
         top.addLayout(title_col, 1)
 
         self.combo_level = ComboBox(container)
-        self.combo_level.addItems(["全部等级 (all)", "Lv.1", "Lv.2", "Lv.3"])
-        self.combo_level.setFixedWidth(135)
+        self.combo_level.addItems(["自动识别 / 全部", "上限 Lv.1", "上限 Lv.2", "上限 Lv.3"])
+        self.combo_level.setFixedWidth(150)
         self.btn_refresh = PrimaryPushButton(FluentIcon.SYNC, "刷新实时行情", container)
         self.btn_sync_cfg = PushButton(FluentIcon.SAVE, "同步 Top1 到队列", container)
         top.addWidget(self.combo_level)
@@ -164,6 +164,21 @@ class ProfitPage(ScrollArea):
 
         self.state.profit_plan_updated.connect(self._render_plan)
         self.state.excludes_updated.connect(self._render_excludes)
+        self.state.accounts_updated.connect(lambda _accs, _aid: self._sync_account_level())
+        self.state.settings_updated.connect(lambda _gs: self._sync_account_level())
+        self._sync_account_level()
+
+    def _sync_account_level(self) -> None:
+        lvl = (
+            str(self.state.gui_settings.get("profit_level", "all"))
+            if self.state.is_native_mode
+            else self.state.active_account.profit_level
+        )
+        rev = {"all": 0, "1": 1, "2": 2, "3": 3}
+        self.combo_level.blockSignals(True)
+        self.combo_level.setCurrentIndex(rev.get(lvl, 0))
+        self.combo_level.blockSignals(False)
+        self._render_plan(self.state.profit_plan)
 
     def refresh_theme(self) -> None:
         pal = surface_palette()
@@ -184,7 +199,12 @@ class ProfitPage(ScrollArea):
 
     def _render_plan(self, plan: dict) -> None:
         ts = (plan or {}).get("generated_at_text", "--")
-        self.sub_lbl.setText(f"数据源: moligod.com · 快照时间: {ts} · 按每小时净收益排序")
+        acc_prefix = (
+            f"当前账号：{self.state.active_account.name} · "
+            if (not self.state.is_native_mode and len(self.state.accounts) > 1)
+            else ""
+        )
+        self.sub_lbl.setText(f"{acc_prefix}数据源: moligod.com · 快照时间: {ts} · 按每小时净收益排序")
 
         deps = (plan or {}).get("departments") or {}
         rows = deps.get(self.current_dep) or []

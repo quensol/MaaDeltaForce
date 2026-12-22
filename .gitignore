@@ -18,6 +18,9 @@ config/gui_settings.json
 config/stash_alert.json
 config/bench_state.json
 config/profit_plan.json
+config/accounts.json
+config/accounts/
+config/native_display_backup/
 
 # Release & build outputs
 release/

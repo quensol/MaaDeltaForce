@@ -1,1 +1,1 @@
-"""DeltaForceMaa Windows 11 Fluent Desktop GUI."""
+"""MaaDeltaForce Windows 11 Fluent Desktop GUI."""

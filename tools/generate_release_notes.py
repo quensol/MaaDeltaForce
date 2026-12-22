@@ -149,15 +149,15 @@ def _format_size(num_bytes: int) -> str:
 
 
 def _build_download_section(release_dir: Path, version: str) -> str:
-    portable_zip = release_dir / f"DeltaForceMaa-v{version}-win64-portable.zip"
-    app_update_zip = release_dir / f"DeltaForceMaa-v{version}-app-update.zip"
+    portable_zip = release_dir / f"MaaDeltaForce-v{version}-win64-portable.zip"
+    app_update_zip = release_dir / f"MaaDeltaForce-v{version}-app-update.zip"
     installer_exe = release_dir / f"MaaDeltaForce-Setup-v{version}-win64.exe"
     checksums = release_dir / "SHA256SUMS.txt"
 
     lines = ["### 📥 下载说明"]
     zip_size = f"（{_format_size(portable_zip.stat().st_size)}）" if portable_zip.is_file() else ""
     lines.append(
-        f"- **便携免安装版（推荐）**：`{portable_zip.name}`{zip_size} — 解压后双击 `DeltaForceMaa.exe` 即可运行，内置独立运行环境，无需额外安装 Python 或依赖。"
+        f"- **便携免安装版（推荐）**：`{portable_zip.name}`{zip_size} — 解压后双击 `MaaDeltaForce.exe` 即可运行，内置独立运行环境，无需额外安装 Python 或依赖。"
     )
     if installer_exe.is_file() or not release_dir.exists():
         exe_size = f"（{_format_size(installer_exe.stat().st_size)}）" if installer_exe.is_file() else ""

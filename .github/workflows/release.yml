@@ -80,7 +80,7 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
-          $portable = (Resolve-Path "release\DeltaForceMaa-v$ver-win64-portable").Path
+          $portable = (Resolve-Path "release\MaaDeltaForce-v$ver-win64-portable").Path
           $oldPath = $env:PATH
           $env:PATH = "C:\Windows\System32;C:\Windows"
           $env:PYTHONHOME = ""
@@ -101,7 +101,7 @@ jobs:
             $iscc = $iscc.Source
           }
           if ($iscc) {
-            & $iscc "/DAppVersion=${{ steps.meta.outputs.version }}" "tools\installer\DeltaForceMaa.iss"
+            & $iscc "/DAppVersion=${{ steps.meta.outputs.version }}" "tools\installer\MaaDeltaForce.iss"
           } else {
             Write-Warning "Inno Setup ISCC.exe not found; skipping installer build."
           }
@@ -133,8 +133,8 @@ jobs:
         with:
           name: MaaDeltaForce-v${{ steps.meta.outputs.version }}-win64
           path: |
-            release\DeltaForceMaa-v${{ steps.meta.outputs.version }}-win64-portable.zip
-            release\DeltaForceMaa-v${{ steps.meta.outputs.version }}-app-update.zip
+            release\MaaDeltaForce-v${{ steps.meta.outputs.version }}-win64-portable.zip
+            release\MaaDeltaForce-v${{ steps.meta.outputs.version }}-app-update.zip
             release\MaaDeltaForce-Setup-v${{ steps.meta.outputs.version }}-win64.exe
             release\SHA256SUMS.txt
             release\RELEASE_NOTES.md
@@ -150,8 +150,8 @@ jobs:
           body_path: release\RELEASE_NOTES.md
           generate_release_notes: false
           files: |
-            release\DeltaForceMaa-v${{ steps.meta.outputs.version }}-win64-portable.zip
-            release\DeltaForceMaa-v${{ steps.meta.outputs.version }}-app-update.zip
+            release\MaaDeltaForce-v${{ steps.meta.outputs.version }}-win64-portable.zip
+            release\MaaDeltaForce-v${{ steps.meta.outputs.version }}-app-update.zip
             release\MaaDeltaForce-Setup-v${{ steps.meta.outputs.version }}-win64.exe
             release\SHA256SUMS.txt
             release\RELEASE_NOTES.md

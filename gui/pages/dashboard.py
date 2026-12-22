@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QImage, QPixmap
 from PySide6.QtWidgets import (
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -97,11 +98,22 @@ class BenchCard(CardWidget):
 
     def update_state(self, state: BenchState, top_cand: dict | None) -> None:
         pal = surface_palette()
+        base_sub = DEPT_SUBTITLES.get(state.dep, state.dep)
+        if state.level is not None:
+            self.sub_lbl.setText(f"Lv.{state.level} · {base_sub}")
+        else:
+            self.sub_lbl.setText(base_sub)
         self.sub_lbl.setStyleSheet(f"color: {pal['muted']};")
         self.rec_lbl.setStyleSheet(f"color: {pal['muted']};")
         self.timer_lbl.setStyleSheet(f"color: {'#F8FAFC' if pal['log_bg'] == '#0D1117' else '#0F172A'};")
 
-        if state.status == "crafting":
+        if state.status == "unbuilt":
+            self.badge_lbl.setText("未建造")
+            self.badge_lbl.setStyleSheet(
+                badge_stylesheet("rgba(148, 163, 184, 0.14)", "#94A3B8", "rgba(148, 163, 184, 0.28)")
+            )
+            self.timer_lbl.setText("LV.0")
+        elif state.status == "crafting":
             self.badge_lbl.setText("制造中")
             self.badge_lbl.setStyleSheet(
                 badge_stylesheet("rgba(16, 185, 129, 0.16)", "#34D399", "rgba(16, 185, 129, 0.35)")
@@ -161,6 +173,9 @@ class DashboardPage(ScrollArea):
     """总览与控制主界面。"""
 
     jump_to_logs = Signal()
+    jump_to_settings = Signal()
+    jump_to_accounts = Signal()
+    toggle_native_overlay_requested = Signal()
 
     def __init__(self, state: AppState, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -228,10 +243,36 @@ class DashboardPage(ScrollArea):
         self.btn_stop.setFixedHeight(34)
         self.btn_stop.setEnabled(False)
 
+        self.lbl_account = CaptionLabel("账号", self.hero_card)
+        self.combo_account = ComboBox(self.hero_card)
+        self.combo_account.setFixedWidth(134)
+        self.btn_manage_accounts = TransparentToolButton(FluentIcon.PEOPLE, self.hero_card)
+        self.btn_manage_accounts.setToolTip("管理云游戏多账号（添加小号 / 登录态 / 轮换设置）")
+        self.chk_multi_account = CheckBox("多账号轮换", self.hero_card)
+        self.chk_multi_account.setToolTip(
+            "开启后，点击「启动无人值守循环」将按最早完工时间自动轮换所有已启用的云游戏账号（单开外壳省时长）"
+        )
+        self.chk_native_wait_exit = CheckBox("等待期关闭游戏", self.hero_card)
+        self.chk_native_wait_exit.setToolTip(
+            "开启后，无人值守循环进入长等待期间将自动关闭本地游戏省功耗并还原画面配置，完工前自动重启收菜（可在设置页调整阈值）"
+        )
+        self.btn_native_overlay = PushButton(FluentIcon.PIN, "悬浮日志", self.hero_card)
+        self.btn_native_overlay.setFixedHeight(34)
+        self.btn_native_overlay.setToolTip(
+            "显示或隐藏本地模式顶层悬浮日志窗（对截屏隐藏，任务运行中自动鼠标穿透不挡点击）"
+        )
+
         btn_row.addWidget(self.btn_loop)
         btn_row.addWidget(self.btn_once)
         btn_row.addWidget(self.btn_dry)
         btn_row.addWidget(self.btn_stop)
+        btn_row.addSpacing(8)
+        btn_row.addWidget(self.lbl_account)
+        btn_row.addWidget(self.combo_account)
+        btn_row.addWidget(self.btn_manage_accounts)
+        btn_row.addWidget(self.chk_multi_account)
+        btn_row.addWidget(self.chk_native_wait_exit)
+        btn_row.addWidget(self.btn_native_overlay)
         btn_row.addStretch(1)
         hero_layout.addLayout(btn_row)
         layout.addWidget(self.hero_card)
@@ -252,11 +293,35 @@ class DashboardPage(ScrollArea):
         alert_layout.addWidget(self.btn_clear_alert)
         layout.addWidget(self.alert_card)
 
+        # 2.5 Native PC Client Status & Admin Banner (hidden in cloud mode)
+        self.native_banner = CardWidget(container)
+        self.native_banner.setVisible(False)
+        nb_layout = QHBoxLayout(self.native_banner)
+        nb_layout.setContentsMargins(16, 10, 16, 10)
+        nb_layout.setSpacing(10)
+        nb_icon = IconWidget(FluentIcon.APPLICATION, self.native_banner)
+        nb_icon.setFixedSize(18, 18)
+        self.native_status_lbl = BodyLabel("正在检测本地《三角洲行动》客户端状态...", self.native_banner)
+        self.native_status_lbl.setWordWrap(True)
+        self.btn_native_detect = PushButton(FluentIcon.SYNC, "检测窗口", self.native_banner)
+        self.btn_native_admin = PrimaryPushButton(FluentIcon.UP, "以管理员身份重启", self.native_banner)
+        nb_layout.addWidget(nb_icon)
+        nb_layout.addWidget(self.native_status_lbl, 1)
+        nb_layout.addWidget(self.btn_native_detect)
+        nb_layout.addWidget(self.btn_native_admin)
+        layout.addWidget(self.native_banner)
+
         # 3. Quick Environment & CloudShell Toolbar Card
         toolbar_card = CardWidget(container)
         tb_layout = QHBoxLayout(toolbar_card)
         tb_layout.setContentsMargins(16, 8, 16, 8)
         tb_layout.setSpacing(10)
+
+        tb_layout.addWidget(CaptionLabel("运行方式", toolbar_card))
+        self.combo_run_target = ComboBox(toolbar_card)
+        self.combo_run_target.addItems(["后台云游戏", "本地 PC 端"])
+        self.combo_run_target.setFixedWidth(128)
+        tb_layout.addWidget(self.combo_run_target)
 
         self.lbl_env = CaptionLabel("运行环境", toolbar_card)
         self.combo_env = ComboBox(toolbar_card)
@@ -272,7 +337,7 @@ class DashboardPage(ScrollArea):
         tb_layout.addWidget(CaptionLabel("规划模式", toolbar_card))
         self.combo_mode = ComboBox(toolbar_card)
         self.combo_mode.addItems(["联机最高时薪", "静态队列 (user_config)"])
-        self.combo_mode.setFixedWidth(180)
+        self.combo_mode.setFixedWidth(165)
         tb_layout.addWidget(self.combo_mode)
 
         tb_layout.addStretch(1)
@@ -289,7 +354,8 @@ class DashboardPage(ScrollArea):
 
         # 4. 4-Bench Live Row (1x4 sleek KPI strip)
         sec_hdr = QHBoxLayout()
-        sec_hdr.addWidget(StrongBodyLabel("特勤处制造台状态", container))
+        self.bench_sec_title = StrongBodyLabel("特勤处制造台状态", container)
+        sec_hdr.addWidget(self.bench_sec_title)
         sec_hdr.addStretch(1)
         self.snapshot_hint = CaptionLabel("行情快照: --", container)
         sec_hdr.addWidget(self.snapshot_hint)
@@ -392,16 +458,24 @@ class DashboardPage(ScrollArea):
         self.btn_once.clicked.connect(self._on_start_once)
         self.btn_dry.clicked.connect(self._on_start_dry)
         self.btn_stop.clicked.connect(self.state.stop_maa_task)
-        self.btn_shell.clicked.connect(lambda: self.state.launch_cloud_shell())
-        self.btn_enter.clicked.connect(lambda: self.state.start_maa_task("EnterBlackSiteEntry", "自动进入特勤处"))
-        self.btn_exit_cloud.clicked.connect(lambda: self.state.start_maa_task("ExitCloudGameEntry", "退出云游戏"))
+        self.btn_shell.clicked.connect(self._on_launch_client_clicked)
+        self.btn_enter.clicked.connect(self._on_enter_blacksite_clicked)
+        self.btn_exit_cloud.clicked.connect(self._on_exit_client_clicked)
+        self.btn_native_detect.clicked.connect(self._on_native_banner_action_clicked)
+        self.btn_native_admin.clicked.connect(self.state.relaunch_as_admin)
         self.btn_snap.clicked.connect(self.state.capture_now)
         self.btn_pv_refresh.clicked.connect(self.state.capture_now)
         self.btn_clear_alert.clicked.connect(self.state.clear_stash_alert)
         self.btn_open_logs.clicked.connect(self.jump_to_logs.emit)
 
+        self.combo_run_target.currentIndexChanged.connect(self._on_run_target_changed)
+        self.combo_account.currentIndexChanged.connect(self._on_account_combo_changed)
+        self.btn_manage_accounts.clicked.connect(self.jump_to_accounts.emit)
         self.combo_env.currentIndexChanged.connect(self._on_env_changed)
         self.combo_mode.currentIndexChanged.connect(self._on_mode_changed)
+        self.chk_multi_account.stateChanged.connect(self._on_multi_account_toggled)
+        self.chk_native_wait_exit.stateChanged.connect(self._on_native_wait_exit_toggled)
+        self.btn_native_overlay.clicked.connect(self.toggle_native_overlay_requested.emit)
         self.chk_auto_preview.stateChanged.connect(self._on_auto_preview_toggled)
         self.combo_preview_interval.currentIndexChanged.connect(self._on_preview_preset_changed)
 
@@ -409,10 +483,15 @@ class DashboardPage(ScrollArea):
         self.state.benches_updated.connect(self._refresh_benches)
         self.state.profit_plan_updated.connect(lambda _: self._refresh_benches())
         self.state.stash_alert_updated.connect(self._refresh_stash_alert)
+        self.state.native_status_updated.connect(self._refresh_native_banner)
+        self.state.native_display_updated.connect(lambda _: self._refresh_native_banner(self.state.native_status))
+        self.state.accounts_updated.connect(lambda _accs, _aid: self._sync_account_controls())
+        self.state.rotation_account_changed.connect(lambda _aid, _name: self._refresh_benches())
         self.state.screenshot_updated.connect(self._update_preview)
         self.state.screenshot_image_updated.connect(self._update_preview_image)
         self.state.log_entry_received.connect(self._append_mini_log)
         self.state.settings_updated.connect(lambda _: self._sync_controls_from_settings())
+        self.state.user_config_updated.connect(lambda _: self._sync_native_wait_exit_checkbox())
 
     def refresh_theme(self) -> None:
         pal = surface_palette()
@@ -434,18 +513,36 @@ class DashboardPage(ScrollArea):
         self.alert_text.setStyleSheet(f"color: {pal['warn_fg']}; font-weight: 600;")
         self._on_task_state_changed(self.state.is_running, self.state._current_task_label)
         self._refresh_benches()
+        self._refresh_native_banner(self.state.native_status)
 
     def _sync_controls_from_settings(self) -> None:
         env = str(self.state.gui_settings.get("env", "prod"))
         mode = str(self.state.gui_settings.get("plan_mode", "profit"))
+        is_native = self.state.is_native_mode
+
+        self.combo_run_target.blockSignals(True)
+        self.combo_run_target.setCurrentIndex(1 if is_native else 0)
+        self.combo_run_target.blockSignals(False)
 
         self.combo_env.blockSignals(True)
         self.combo_env.setCurrentIndex(1 if env == "dev" else 0)
         self.combo_env.blockSignals(False)
+        if not self.state.is_release_mode:
+            self.lbl_env.setVisible(not is_native)
+            self.combo_env.setVisible(not is_native)
 
         self.combo_mode.blockSignals(True)
         self.combo_mode.setCurrentIndex(0 if mode == "profit" else 1)
         self.combo_mode.blockSignals(False)
+
+        self.chk_multi_account.setVisible(not is_native)
+        self.lbl_account.setVisible(not is_native)
+        self.combo_account.setVisible(not is_native)
+        self.btn_manage_accounts.setVisible(not is_native)
+        self.chk_native_wait_exit.setVisible(is_native)
+        self.btn_native_overlay.setVisible(is_native)
+        self._sync_account_controls()
+        self._sync_native_wait_exit_checkbox()
 
         auto_pv = bool(self.state.gui_settings.get("preview_auto_refresh", False))
         pv_ms = normalize_preview_interval_ms(self.state.gui_settings)
@@ -461,23 +558,196 @@ class DashboardPage(ScrollArea):
         self.combo_preview_interval.setEnabled(auto_pv)
         self.combo_preview_interval.blockSignals(False)
 
-        if self.state.is_release_mode:
-            ctrl = str(self.state.gui_settings.get("controller", "auto"))
-            badge_txt = f"v{self.state.app_version} · 本地客户端" if ctrl == "native" else f"v{self.state.app_version} · 后台云游戏"
-            self.env_badge.setText(badge_txt)
-            self.env_badge.setStyleSheet(
-                badge_stylesheet("rgba(16, 185, 129, 0.16)", "#34D399", "rgba(16, 185, 129, 0.35)")
+        if is_native:
+            self.hero_sub.setText(
+                "MaaFramework + 本地 PC 客户端前台自动化 · 实时联机最高时薪制造 · 满仓保护（方案 A）"
             )
-        elif env == "dev":
-            self.env_badge.setText("DEV · CDP 9229")
-            self.env_badge.setStyleSheet(
-                badge_stylesheet("rgba(167, 139, 250, 0.16)", "#C4B5FD", "rgba(167, 139, 250, 0.35)")
-            )
+            self.btn_shell.setText("启动 / 置前游戏")
+            self.btn_shell.setIcon(FluentIcon.APPLICATION)
+            self.btn_exit_cloud.setText("退出本地游戏")
+            self.btn_pv_refresh.setToolTip("立即抓取当前本地游戏画面")
+            admin_txt = "管理员" if self.state.is_admin else "普通权限"
+            prefix = f"v{self.state.app_version} · " if self.state.is_release_mode else ""
+            self.env_badge.setText(f"{prefix}本地 PC 端 · {admin_txt}")
+            if self.state.is_admin:
+                self.env_badge.setStyleSheet(
+                    badge_stylesheet("rgba(16, 185, 129, 0.16)", "#34D399", "rgba(16, 185, 129, 0.35)")
+                )
+            else:
+                self.env_badge.setStyleSheet(
+                    badge_stylesheet("rgba(245, 158, 11, 0.18)", "#FBBF24", "rgba(245, 158, 11, 0.42)")
+                )
         else:
-            self.env_badge.setText("PROD · 后台模式")
-            self.env_badge.setStyleSheet(
-                badge_stylesheet("rgba(16, 185, 129, 0.16)", "#34D399", "rgba(16, 185, 129, 0.35)")
+            self.hero_sub.setText(
+                "MaaFramework + WebView2 后台云游戏自动化 · 实时联机最高时薪制造 · 满仓保护（方案 A）"
             )
+            self.btn_shell.setText("启动云游戏外壳")
+            self.btn_shell.setIcon(FluentIcon.GLOBE)
+            self.btn_exit_cloud.setText("退出云游戏")
+            self.btn_pv_refresh.setToolTip("立即抓取当前云游戏画面")
+            if self.state.is_release_mode:
+                self.env_badge.setText(f"v{self.state.app_version} · 后台云游戏")
+                self.env_badge.setStyleSheet(
+                    badge_stylesheet("rgba(16, 185, 129, 0.16)", "#34D399", "rgba(16, 185, 129, 0.35)")
+                )
+            elif env == "dev":
+                self.env_badge.setText("DEV · CDP 9229")
+                self.env_badge.setStyleSheet(
+                    badge_stylesheet("rgba(167, 139, 250, 0.16)", "#C4B5FD", "rgba(167, 139, 250, 0.35)")
+                )
+            else:
+                self.env_badge.setText("PROD · 后台模式")
+                self.env_badge.setStyleSheet(
+                    badge_stylesheet("rgba(16, 185, 129, 0.16)", "#34D399", "rgba(16, 185, 129, 0.35)")
+                )
+
+        self._refresh_native_banner(self.state.native_status)
+
+    def _refresh_native_banner(self, status: dict) -> None:
+        is_native = self.state.is_native_mode
+        self.native_banner.setVisible(is_native)
+        if not is_native:
+            return
+        pal = surface_palette()
+        is_admin = bool(status.get("is_admin", self.state.is_admin))
+        found = bool(status.get("window_found", False))
+        uipi_bad = bool(status.get("uipi_mismatch", False))
+        is_16_9 = status.get("is_16_9", None)
+        res = str(status.get("resolution") or "--")
+        title = str(status.get("title") or "三角洲行动")
+
+        disp_report = self.state.native_display_report
+        disp_needs_fix = bool(disp_report and disp_report.needs_windowed_fix)
+        launch_path = str(self.state.gui_settings.get("native_launch_path") or "").strip()
+
+        if not launch_path:
+            self.btn_native_detect.setText("一键配置")
+            self.btn_native_detect.setIcon(FluentIcon.SETTING)
+            self.btn_native_detect.setToolTip("自动探测并保存本机启动器路径，开启自动拉起与低分辨率全屏保护")
+        else:
+            self.btn_native_detect.setText("检测窗口")
+            self.btn_native_detect.setIcon(FluentIcon.SYNC)
+            self.btn_native_detect.setToolTip("重新检测本地客户端窗口状态与权限")
+
+        self.btn_native_admin.setVisible(not is_admin)
+        if found:
+            parts = [f"已检测到本地客户端「{title}」（{res}）"]
+            if is_16_9 is False:
+                parts.append("⚠️ 非 16:9 比例，建议设为 16:9 窗口化或无边框")
+            if disp_needs_fix:
+                parts.append("⚠️ 配置文件含低分辨率全屏项（可在设置页备份并切窗口化）")
+            if uipi_bad:
+                parts.append("⚠️ 游戏以管理员运行，请点击右侧「以管理员身份重启」否则无法点击")
+            elif not is_admin:
+                parts.append("提示：建议以管理员身份运行，避免游戏拦截键鼠操作")
+            else:
+                parts.append("管理员权限就绪 · 可直接启动收菜")
+            self.native_status_lbl.setText(" ｜ ".join(parts))
+        else:
+            auto_l = bool(self.state.gui_settings.get("native_auto_launch", False))
+            if bool(status.get("launcher_found", False)):
+                l_title = str(status.get("launcher_title") or "WeGame")
+                l_res = str(status.get("launcher_resolution") or "--")
+                hint = f"已检测到启动器窗口「{l_title}」（{l_res}），启动收菜任务时将自动点击「启动」进入游戏"
+            elif launch_path and auto_l:
+                hint = "未检测到运行中的本地客户端（已配置启动器自动拉起，点击启动任务时将自动打开）"
+            elif launch_path:
+                hint = "未检测到运行中的本地客户端（可点击「启动 / 置前游戏」拉起启动器）"
+            else:
+                hint = "未检测到本地《三角洲行动》窗口且尚未配置启动器路径：点击右侧「一键配置」自动探测启动器"
+            if disp_needs_fix:
+                hint += " ｜ ⚠️ 检测到低分辨率全屏配置（启动前将自动备份并切窗口化）"
+            if uipi_bad:
+                hint += " ｜ ⚠️ 启动器以管理员运行，请点击右侧「以管理员身份重启」否则无法自动点击"
+            elif not is_admin:
+                hint += " ｜ 建议点击右侧以管理员身份重启"
+            self.native_status_lbl.setText(hint)
+
+        if uipi_bad or is_16_9 is False or disp_needs_fix:
+            self.native_banner.setStyleSheet(
+                f"CardWidget {{ background-color: {pal['warn_bg']}; border: 1px solid {pal['warn_border']}; border-radius: 10px; }}"
+            )
+            self.native_status_lbl.setStyleSheet(f"color: {pal['warn_fg']}; font-weight: 600;")
+        else:
+            self.native_banner.setStyleSheet("")
+            self.native_status_lbl.setStyleSheet("")
+
+    def set_native_overlay_visible(self, visible: bool) -> None:
+        self.btn_native_overlay.setText("隐藏悬浮窗" if visible else "悬浮日志")
+
+    def _sync_native_wait_exit_checkbox(self) -> None:
+        ucfg = self.state.get_user_config()
+        checked = bool(ucfg.get("auto_exit_native_on_wait", False))
+        self.chk_native_wait_exit.blockSignals(True)
+        self.chk_native_wait_exit.setChecked(checked)
+        self.chk_native_wait_exit.blockSignals(False)
+
+    def _on_native_wait_exit_toggled(self, _state: int) -> None:
+        enabled = bool(self.chk_native_wait_exit.isChecked())
+        self.state.save_user_config_fields({"auto_exit_native_on_wait": enabled})
+        if enabled:
+            launch_path = str(self.state.gui_settings.get("native_launch_path") or "").strip()
+            if launch_path and not bool(self.state.gui_settings.get("native_auto_launch", False)):
+                self.state.save_gui_settings({"native_auto_launch": True})
+            if not launch_path:
+                self.state.toast_requested.emit(
+                    "warning",
+                    "请先一键配置启动器路径",
+                    "已开启等待期关闭游戏，但需配置启动器路径后到期才能自动重新拉起游戏",
+                )
+            else:
+                self.state.toast_requested.emit(
+                    "success",
+                    "已开启等待期关闭游戏",
+                    "无人值守循环进入长等待时将自动关闭本地游戏省功耗，并在完工前自动重启收菜",
+                )
+        else:
+            self.state.toast_requested.emit("info", "已关闭等待期关游", "等待期间将保持本地游戏在线")
+
+    def _on_native_banner_action_clicked(self) -> None:
+        launch_path = str(self.state.gui_settings.get("native_launch_path") or "").strip()
+        if launch_path:
+            self.state.refresh_native_status(silent=False)
+            return
+        ok, msg = self.state.quick_configure_native_client()
+        if ok:
+            return
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "未自动探测到启动器，请手动选择《三角洲行动》启动器或 WeGame",
+            "",
+            "可执行文件与快捷方式 (*.exe *.lnk *.bat);;所有文件 (*.*)",
+        )
+        if file_path:
+            self.state.quick_configure_native_client(custom_path=file_path)
+        else:
+            self.state.toast_requested.emit("info", "需手动配置启动器", msg)
+            self.jump_to_settings.emit()
+
+    def _on_run_target_changed(self, idx: int) -> None:
+        if idx == 1:
+            self.state.save_gui_settings({"controller": "native"})
+        else:
+            fallback = "cloud" if self.state.is_release_mode else "auto"
+            self.state.save_gui_settings({"controller": fallback})
+
+    def _on_launch_client_clicked(self) -> None:
+        if self.state.is_native_mode:
+            self.state.launch_or_focus_native_client()
+        else:
+            self.state.launch_cloud_shell()
+
+    def _on_enter_blacksite_clicked(self) -> None:
+        if self.state.is_native_mode:
+            self.state.start_maa_task("NativeEnterBlackSiteEntry", "自动进入特勤处 (本地PC)")
+        else:
+            self.state.start_maa_task("EnterBlackSiteEntry", "自动进入特勤处")
+
+    def _on_exit_client_clicked(self) -> None:
+        if self.state.is_native_mode:
+            self.state.start_maa_task("NativeExitGameEntry", "退出本地游戏")
+        else:
+            self.state.start_maa_task("ExitCloudGameEntry", "退出云游戏")
 
     def _on_env_changed(self, idx: int) -> None:
         self.state.save_gui_settings({"env": "dev" if idx == 1 else "prod"})
@@ -497,16 +767,65 @@ class DashboardPage(ScrollArea):
             ms = PREVIEW_REFRESH_PRESETS[idx][0]
             self.state.save_gui_settings({"preview_refresh_interval_ms": ms})
 
+    def _sync_account_controls(self) -> None:
+        accounts = list(self.state.accounts)
+        active_id = self.state.active_account_id
+        self.combo_account.blockSignals(True)
+        self.combo_account.clear()
+        sel_idx = 0
+        for idx, acc in enumerate(accounts):
+            self.combo_account.addItem(acc.name, userData=acc.id)
+            if acc.id == active_id:
+                sel_idx = idx
+        if accounts:
+            self.combo_account.setCurrentIndex(sel_idx)
+        self.combo_account.blockSignals(False)
+
+        enabled_cnt = sum(1 for a in accounts if a.enabled)
+        multi_on = bool(self.state.gui_settings.get("cloud_multi_account_rotation", False))
+        self.chk_multi_account.blockSignals(True)
+        self.chk_multi_account.setChecked(multi_on)
+        self.chk_multi_account.setText(f"多账号轮换 ({enabled_cnt})" if len(accounts) > 1 else "多账号轮换")
+        self.chk_multi_account.blockSignals(False)
+        self._refresh_bench_header()
+
+    def _on_account_combo_changed(self, idx: int) -> None:
+        if idx < 0 or idx >= len(self.state.accounts):
+            return
+        aid = self.state.accounts[idx].id
+        if aid != self.state.active_account_id:
+            self.state.switch_active_account(aid)
+
+    def _on_multi_account_toggled(self, _state: int) -> None:
+        enabled = bool(self.chk_multi_account.isChecked())
+        self.state.save_gui_settings({"cloud_multi_account_rotation": enabled})
+        if enabled and len(self.state.accounts) <= 1:
+            self.state.toast_requested.emit(
+                "info",
+                "已开启多账号轮换",
+                "当前仅有 1 个账号，可点击左侧「账号」页添加更多小号并分别扫码登录",
+            )
+
     def _on_start_loop(self) -> None:
+        if (not self.state.is_native_mode) and self.chk_multi_account.isChecked():
+            enabled_cnt = sum(1 for a in self.state.accounts if a.enabled)
+            self.state.start_maa_task(
+                "BlackSiteProfitLoopEntry",
+                f"云游戏多账号轮换 ({enabled_cnt} 账号)",
+                multi_account=True,
+            )
+            return
         is_profit = self.state.gui_settings.get("plan_mode", "profit") == "profit"
         task = "BlackSiteProfitLoopEntry" if is_profit else "BlackSiteCraftLoopEntry"
-        label = "联机最高时薪循环挂机" if is_profit else "静态队列循环挂机"
+        acc_tag = "" if (self.state.is_native_mode or len(self.state.accounts) <= 1) else f" · {self.state.active_account.name}"
+        label = ("联机最高时薪循环挂机" if is_profit else "静态队列循环挂机") + acc_tag
         self.state.start_maa_task(task, label)
 
     def _on_start_once(self) -> None:
         is_profit = self.state.gui_settings.get("plan_mode", "profit") == "profit"
         task = "BlackSiteProfitCraftEntry" if is_profit else "BlackSiteAutoCraftEntry"
-        label = "单次联机收菜与制造" if is_profit else "单次静态队列制造"
+        acc_tag = "" if (self.state.is_native_mode or len(self.state.accounts) <= 1) else f" · {self.state.active_account.name}"
+        label = ("单次联机收菜与制造" if is_profit else "单次静态队列制造") + acc_tag
         self.state.start_maa_task(task, label)
 
     def _on_start_dry(self) -> None:
@@ -521,6 +840,8 @@ class DashboardPage(ScrollArea):
         self.btn_dry.setEnabled(not running)
         self.btn_enter.setEnabled(not running)
         self.btn_exit_cloud.setEnabled(not running)
+        self.combo_account.setEnabled(not running)
+        self.chk_multi_account.setEnabled(not running)
         self.btn_stop.setEnabled(running)
 
         if running:
@@ -533,8 +854,23 @@ class DashboardPage(ScrollArea):
             self.run_badge.setStyleSheet(
                 badge_stylesheet("rgba(148, 163, 184, 0.16)", "#CBD5E1", "rgba(148, 163, 184, 0.30)")
             )
+        self._refresh_bench_header()
+
+    def _refresh_bench_header(self) -> None:
+        if self.state.is_native_mode:
+            self.bench_sec_title.setText("特勤处制造台状态")
+            return
+        if self.state.is_running and self.state._running_multi_account and self.state.running_account_id:
+            acc = next((a for a in self.state.accounts if a.id == self.state.running_account_id), None)
+            name = acc.name if acc else self.state.running_account_id
+            self.bench_sec_title.setText(f"特勤处制造台状态 · 轮换执行中：{name}")
+        elif len(self.state.accounts) > 1:
+            self.bench_sec_title.setText(f"特勤处制造台状态 · 当前账号：{self.state.active_account.name}")
+        else:
+            self.bench_sec_title.setText("特勤处制造台状态")
 
     def _refresh_benches(self) -> None:
+        self._refresh_bench_header()
         deps_plan = (self.state.profit_plan or {}).get("departments") or {}
         ts = (self.state.profit_plan or {}).get("generated_at_text", "--")
         self.snapshot_hint.setText(f"行情快照: {ts}")
