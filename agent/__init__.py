@@ -1,1 +1,1 @@
-# DeltaForceMaa Python Custom Agent package
+# MaaDeltaForce Python Custom Agent package

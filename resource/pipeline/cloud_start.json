@@ -5,6 +5,7 @@
         "timeout": 180000,
         "rate_limit": 1500,
         "next": [
+            "[JumpBack]PopupDismissAntiCheatNotice",
             "BlackSiteCraftPageReady",
             "CloudGameLobbyReady",
             "[JumpBack]PopupDismissObservationNotice",
@@ -18,6 +19,7 @@
             "[JumpBack]CloudDismissExitSummaryClickClose",
             "[JumpBack]CloudDismissExitSummaryModal",
             "[JumpBack]CloudStartClickLaunch",
+            "[JumpBack]CloudStartDismissGameExited",
             "[JumpBack]CloudStartClickReconnect",
             "[JumpBack]CloudStartWaitQueue",
             "[JumpBack]GamePreloadingWait",
@@ -99,6 +101,41 @@
         ],
         "action": "Click",
         "post_delay": 3000
+    },
+    "CloudGameExitedText": {
+        "recognition": "OCR",
+        "expected": "游戏已退出|连接已断开|会话已结束",
+        "roi": [
+            420,
+            270,
+            440,
+            100
+        ],
+        "action": "DoNothing"
+    },
+    "CloudGameExitedConfirmBtn": {
+        "recognition": "OCR",
+        "expected": "^确定$",
+        "roi": [
+            450,
+            345,
+            220,
+            85
+        ],
+        "action": "DoNothing"
+    },
+    "CloudStartDismissGameExited": {
+        "recognition": "And",
+        "all_of": [
+            "CloudGameExitedText",
+            "CloudGameExitedConfirmBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 2500,
+        "focus": {
+            "Node.Recognition.Succeeded": "检测到云游戏提示「游戏已退出」，正在点击确定并尝试重连（若反复出现请检查代理/TUN或网络）..."
+        }
     },
     "CloudStartClickReconnect": {
         "recognition": "OCR",

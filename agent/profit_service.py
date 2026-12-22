@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ruamel.yaml import YAML
-from ruamel.yaml.comments import CommentedSeq
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 import fetch_crafting_profits as fcp
 from agent.craft_service import DEPARTMENTS, DEPARTMENT_LABELS, PROJECT_ROOT, USER_CONFIG_PATH
@@ -72,17 +72,20 @@ def _format_ts(ts_ms: Any) -> str:
 def fetch_best_hourly_plan(
     *,
     level: int | str = "all",
+    department_levels: dict[str, int | str] | None = None,
     top_n: int = 5,
     min_hourly_profit: float = 0.0,
     exclude: list[str] | tuple[str, ...] | None = None,
     timeout: float = 15.0,
     save_path: Path = PROFIT_PLAN_PATH,
+    exclude_path: Path = PROFIT_EXCLUDE_PATH,
 ) -> dict[str, Any]:
     """
     联机拉取 moligod.com 特勤处制造快照，按每小时利润排序，
     返回每个部门（tech / work / medical / armor）的 Top N 候选制造方案并持久化到 JSON。
+    支持传入 department_levels 为 4 个部门分别按实测制造台等级过滤与折算耗时（0 级未建造自动跳过）。
     """
-    persisted_excludes = load_persisted_excludes()
+    persisted_excludes = load_persisted_excludes(path=exclude_path)
     combined_excludes = list(DEFAULT_EXCLUDE_NAMES if exclude is None else exclude) + list(persisted_excludes.keys())
     exclude_set = {
         clean_recipe_name(x).lower()
@@ -95,11 +98,26 @@ def fetch_best_hourly_plan(
         if str(x).strip()
     }
 
+    normalized_dept_levels: dict[str, int | str] = {}
+    if department_levels:
+        for dep in DEPARTMENTS:
+            raw_lv = department_levels.get(dep)
+            if raw_lv is None:
+                continue
+            if str(raw_lv).strip().lower() == "all":
+                normalized_dept_levels[dep] = "all"
+            else:
+                try:
+                    normalized_dept_levels[dep] = max(0, min(3, int(raw_lv)))
+                except Exception:
+                    continue
+
     snapshot = fcp.fetch_snapshot(timeout=timeout)
     # 多拉一些候选，避免过滤 exclude 后不足 top_n
     grouped = fcp.recommend_best_per_place(
         snapshot,
         level=level,
+        level_by_place=normalized_dept_levels or None,
         sort_by="profit_per_hour",
         complete_only=True,
         top_n=max(top_n * 3, 15),
@@ -142,6 +160,7 @@ def fetch_best_hourly_plan(
         "generated_at_text": _format_ts(snapshot.get("generated_at")),
         "fetched_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "level": level,
+        "department_levels": normalized_dept_levels,
         "sort_by": "profit_per_hour",
         "min_hourly_profit": min_hourly_profit,
         "departments": departments_plan,
@@ -168,26 +187,41 @@ def sync_plan_to_user_config(plan: dict[str, Any], path: Path = USER_CONFIG_PATH
     ryaml.preserve_quotes = True
     ryaml.width = 120
 
-    with path.open("r", encoding="utf-8") as f:
-        ucfg = ryaml.load(f)
+    if path.is_file():
+        with path.open("r", encoding="utf-8") as f:
+            ucfg = ryaml.load(f)
+    else:
+        ucfg = None
+    if not isinstance(ucfg, dict):
+        ucfg = CommentedMap()
 
     deps = plan.get("departments") or {}
     for dep in DEPARTMENTS:
         cands = deps.get(dep) or []
         if cands:
-            top_name = cands[0]["game_name"]
-            seq = CommentedSeq([[top_name, -1]])
-            seq[0].fa.set_flow_style()
+            top_name = str(cands[0]["game_name"])
+            row = CommentedSeq([top_name, -1])
+            row.fa.set_flow_style()
+            seq = CommentedSeq([row])
             ucfg[dep] = seq
 
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         ryaml.dump(ucfg, f)
 
 
 def print_profit_plan(plan: dict[str, Any]) -> None:
+    dept_lv = plan.get("department_levels") or {}
+    if isinstance(dept_lv, dict) and dept_lv:
+        lv_desc = " / ".join(
+            f"{DEPARTMENT_LABELS[d]} Lv.{dept_lv[d]}" if d in dept_lv else f"{DEPARTMENT_LABELS[d]} {plan.get('level', 'all')}"
+            for d in DEPARTMENTS
+        )
+    else:
+        lv_desc = str(plan.get("level", "all"))
     print(
         f"[ProfitPlan] 快照时间: {plan.get('generated_at_text', '--')} | "
-        f"等级: {plan.get('level', 'all')} | 排序: 每小时利润"
+        f"等级: {lv_desc} | 排序: 每小时利润"
     )
     deps = plan.get("departments") or {}
     for dep in DEPARTMENTS:

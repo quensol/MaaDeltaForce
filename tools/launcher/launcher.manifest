@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="1.0.0.0" processorArchitecture="amd64" name="DeltaForceMaa.Launcher" type="win32"/>
-  <description>DeltaForceMaa Black Site Automation</description>
+  <assemblyIdentity version="1.0.0.0" processorArchitecture="amd64" name="MaaDeltaForce.Launcher" type="win32"/>
+  <description>MaaDeltaForce Black Site Automation</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

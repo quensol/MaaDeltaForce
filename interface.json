@@ -1,10 +1,10 @@
 {
     "interface_version": 2,
-    "name": "DeltaForceMaa",
+    "name": "MaaDeltaForce",
     "label": "三角洲行动特勤处助手 (MaaFramework)",
-    "version": "v1.0.3",
+    "version": "v1.0.4",
     "github": "https://github.com/quensol/MaaDeltaForce",
-    "description": "基于 MaaFramework + Edge WebView2 套壳浏览器的《三角洲行动》特勤处后台自动制造工具。",
+    "description": "基于 MaaFramework 的《三角洲行动》特勤处自动化制造工具（支持 START 云游戏后台多账号轮换与本地 PC 客户端前台收菜）。",
     "agent": {
         "child_exec": ".venv/Scripts/python.exe",
         "child_args": [
@@ -45,14 +45,14 @@
         {
             "name": "Win32-Native",
             "label": "本地 PC 客户端 (前台)",
-            "description": "直连本地《三角洲行动》客户端窗口。",
+            "description": "直连本地《三角洲行动》国服客户端窗口（建议以管理员身份运行并使用 16:9 窗口化/无边框）。",
             "type": "Win32",
             "display_short_side": 720,
             "permission_required": true,
             "win32": {
                 "class_regex": "^UnrealWindow$",
                 "window_regex": "三角洲行动",
-                "screencap": "DXGI_DesktopDup_Window",
+                "screencap": "FramePool",
                 "mouse": "Seize",
                 "keyboard": "Seize"
             }
@@ -92,7 +92,29 @@
             "label": "进入特勤处制造页",
             "description": "从游戏大厅自动切换到「特勤处 → 升级制造」界面。",
             "entry": "EnterBlackSiteEntry",
+            "controller": [
+                "CloudWeb"
+            ],
             "default_check": true
+        },
+        {
+            "name": "NativeEnterBlackSite",
+            "label": "进入特勤处制造页（本地 PC 端）",
+            "description": "在本地 PC 客户端中自动处理开屏/模式选择/活动弹窗并进入「特勤处 → 升级制造」界面。",
+            "entry": "NativeEnterBlackSiteEntry",
+            "controller": [
+                "Win32-Native"
+            ],
+            "default_check": true
+        },
+        {
+            "name": "NativeExitGame",
+            "label": "退出本地游戏",
+            "description": "在本地 PC 客户端中按 Esc 唤出菜单并点击退出游戏。",
+            "entry": "NativeExitGameEntry",
+            "controller": [
+                "Win32-Native"
+            ]
         },
         {
             "name": "FetchCraftingProfits",

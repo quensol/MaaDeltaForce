@@ -4,6 +4,7 @@
         "action": "DoNothing",
         "timeout": 180000,
         "next": [
+            "[JumpBack]PopupDismissAntiCheatNotice",
             "BlackSiteCraftPageReady",
             "[JumpBack]PopupDismissEscMenu",
             "[JumpBack]PopupDismissObservationNotice",
@@ -20,6 +21,7 @@
             "[JumpBack]CloudDismissExitSummaryClickClose",
             "[JumpBack]CloudDismissExitSummaryModal",
             "[JumpBack]CloudStartClickLaunch",
+            "[JumpBack]CloudStartDismissGameExited",
             "[JumpBack]CloudStartClickReconnect",
             "[JumpBack]CloudStartWaitQueue",
             "CloudStartLoginRequired"
@@ -171,6 +173,16 @@
             100,
             308,
             84,
+            32
+        ],
+        "action": "DoNothing"
+    },
+    "BlackSiteScanLevel": {
+        "recognition": "OCR",
+        "roi": [
+            120,
+            180,
+            96,
             32
         ],
         "action": "DoNothing"

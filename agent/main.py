@@ -27,7 +27,7 @@ def main() -> int:
     AgentServer.register_custom_action("BlackSiteFetchProfitsAction", BlackSiteFetchProfitsAction())
     AgentServer.register_custom_action("BlackSiteCraftOrchestrator", BlackSiteCraftOrchestrator())
 
-    print(f"[DeltaForceMaa Agent] 启动 AgentServer, socket_id={socket_id}")
+    print(f"[MaaDeltaForce Agent] 启动 AgentServer, socket_id={socket_id}")
     AgentServer.start_up(socket_id)
     AgentServer.join()
     AgentServer.shut_down()

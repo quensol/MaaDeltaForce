@@ -160,6 +160,53 @@ class OrchestratorRegressionTests(unittest.TestCase):
         # 超过连续 2 次后不再 60 秒高频空转
         self.assertEqual(min(remains3), 10539)
 
+    def test_anti_cheat_notice_dismissed_before_craft_and_on_return(self) -> None:
+        box = (518, 459, 29, 16)
+        self.context.run_recognition.side_effect = [
+            SimpleNamespace(hit=False, box=None, best_result=None),  # BlackSiteDetectSecurityVerify
+            SimpleNamespace(hit=True, box=box, best_result=None),  # PopupDismissAntiCheatNotice
+            SimpleNamespace(hit=False, box=None, best_result=None),  # BlackSiteDetectSecurityVerify (after close)
+            SimpleNamespace(hit=False, box=None, best_result=None),  # PopupDismissAntiCheatNotice (after close)
+        ]
+        self.context.run_action.return_value = SimpleNamespace(success=True)
+        self.action._grab_image = Mock(return_value=object())
+        # Even if craft page text were dimly visible behind modal, anti-cheat modal is dismissed first
+        self.action._is_on_craft_page = Mock(return_value=True)
+        with patch("agent.actions.time.sleep"):
+            self.action._ensure_back_on_craft_page(self.context)
+        self.context.run_action.assert_called_once_with("PopupDismissAntiCheatNotice", box=box)
+
+    def test_anti_cheat_notice_dismissed_at_cycle_start_when_not_dry_run(self) -> None:
+        box = (518, 459, 29, 16)
+        statuses = {
+            "tech": (3600, "timer"),
+            "work": (3600, "timer"),
+            "medical": (3600, "timer"),
+            "armor": (3600, "timer"),
+        }
+        self.action._resolve_department_candidates = Mock(return_value=({d: [] for d in statuses}, True))
+        self.action._grab_image = Mock(side_effect=[object(), object(), object()])
+        anti_cheat_hits = [True]
+
+        def recognize(node, image):
+            if node == "PopupDismissAntiCheatNotice" and anti_cheat_hits:
+                anti_cheat_hits.pop()
+                return SimpleNamespace(hit=True, box=box, best_result=None)
+            return SimpleNamespace(hit=False, box=None, best_result=None)
+
+        self.context.run_recognition.side_effect = recognize
+        self.context.run_action.return_value = SimpleNamespace(success=True)
+        self.action._is_on_craft_page = Mock(return_value=True)
+        self.action._scan_all_departments = Mock(return_value=statuses)
+        self.action._save_bench_state = Mock()
+        self.action._clear_stash_alert_if_resolved = Mock()
+
+        with patch("agent.actions.load_user_config", return_value={}), patch("agent.actions.time.sleep"):
+            self.action._run_one_cycle(self.context, {"dry_run": False}, 0)
+
+        self.context.run_action.assert_called_once_with("PopupDismissAntiCheatNotice", box=box)
+        self.assertEqual(self.action._grab_image.call_count, 3)
+
     def test_runner_managed_sleep_and_security_stop_handoffs(self) -> None:
         self.action._run_one_cycle = Mock(return_value=([3600], set(), set()))
         self.action._exit_cloud_game_for_wait = Mock(return_value=True)

@@ -1,0 +1,174 @@
+{
+    "NativeEnterBlackSiteEntry": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "timeout": 180000,
+        "rate_limit": 1000,
+        "next": [
+            "[JumpBack]PopupDismissAntiCheatNotice",
+            "BlackSiteCraftPageReady",
+            "[JumpBack]PopupDismissEscMenu",
+            "[JumpBack]PopupDismissObservationNotice",
+            "[JumpBack]ReadyRoomPressTab",
+            "[JumpBack]PopupDismissEventContinue",
+            "[JumpBack]ModeSelectConfirmEnterHazard",
+            "[JumpBack]ModeSelectEnterHazard",
+            "[JumpBack]ModeSelectFocusHazardCard",
+            "[JumpBack]ModeSelectSwitchToPermanentTab",
+            "[JumpBack]NativeReconnectConfirm",
+            "[JumpBack]NativeStartScreenClickEnter",
+            "[JumpBack]GamePreloadingWait",
+            "[JumpBack]BlackSiteClickUpgradeCraftTab",
+            "[JumpBack]BlackSiteClickTopTab"
+        ]
+    },
+    "NativeStartScreenClickEnter": {
+        "recognition": "OCR",
+        "expected": "点击进入|点击屏幕|点击开始|按任意键",
+        "roi": [
+            360,
+            520,
+            560,
+            170
+        ],
+        "action": "Click",
+        "post_delay": 2500
+    },
+    "NativeReconnectPrompt": {
+        "recognition": "OCR",
+        "expected": "连接已断开|网络异常|断开连接|连接超时|重新登录",
+        "roi": [
+            320,
+            220,
+            640,
+            200
+        ],
+        "action": "DoNothing"
+    },
+    "NativeReconnectBtn": {
+        "recognition": "OCR",
+        "expected": "重新连接|重连|确定|确认",
+        "roi": [
+            420,
+            350,
+            440,
+            180
+        ],
+        "action": "DoNothing"
+    },
+    "NativeReconnectConfirm": {
+        "recognition": "And",
+        "all_of": [
+            "NativeReconnectPrompt",
+            "NativeReconnectBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 3000
+    },
+    "NativeLauncherClickLaunchEntry": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "timeout": 15000,
+        "rate_limit": 800,
+        "next": [
+            "NativeLauncherWeGameDFStart",
+            "LauncherClickLaunch",
+            "NativeLauncherClickStart"
+        ]
+    },
+    "NativeLauncherDFAnchor": {
+        "recognition": "OCR",
+        "expected": "烽火地带|全面战场|改枪助手|每日密码|生涯",
+        "roi": [
+            20,
+            80,
+            1060,
+            340
+        ],
+        "action": "DoNothing"
+    },
+    "NativeLauncherWeGameDFStart": {
+        "recognition": "And",
+        "all_of": [
+            "NativeLauncherDFAnchor",
+            "NativeLauncherClickStart"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 3500
+    },
+    "NativeLauncherClickStart": {
+        "recognition": "OCR",
+        "expected": "^(启动|启动游戏|开始游戏|进入游戏)$",
+        "roi": [
+            850,
+            580,
+            410,
+            135
+        ],
+        "action": "Click",
+        "post_delay": 3500
+    },
+    "NativeExitGameEntry": {
+        "recognition": "DirectHit",
+        "action": "DoNothing",
+        "timeout": 12000,
+        "rate_limit": 700,
+        "next": [
+            "NativeExitConfirmModal",
+            "[JumpBack]NativeExitClickMenuBtn",
+            "[JumpBack]NativeExitPressEsc"
+        ]
+    },
+    "NativeExitConfirmPrompt": {
+        "recognition": "OCR",
+        "expected": "退出游戏|确认退出|离开游戏",
+        "roi": [
+            360,
+            230,
+            560,
+            170
+        ],
+        "action": "DoNothing"
+    },
+    "NativeExitConfirmBtn": {
+        "recognition": "OCR",
+        "expected": "^(确定|确认|退出)$",
+        "roi": [
+            400,
+            360,
+            480,
+            180
+        ],
+        "action": "DoNothing"
+    },
+    "NativeExitConfirmModal": {
+        "recognition": "And",
+        "all_of": [
+            "NativeExitConfirmPrompt",
+            "NativeExitConfirmBtn"
+        ],
+        "box_index": 1,
+        "action": "Click",
+        "post_delay": 2000
+    },
+    "NativeExitClickMenuBtn": {
+        "recognition": "OCR",
+        "expected": "退出游戏",
+        "roi": [
+            110,
+            645,
+            130,
+            45
+        ],
+        "action": "Click",
+        "post_delay": 1000
+    },
+    "NativeExitPressEsc": {
+        "recognition": "DirectHit",
+        "action": "ClickKey",
+        "key": 27,
+        "post_delay": 1000
+    }
+}

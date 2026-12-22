@@ -35,7 +35,7 @@ def _preload_theme() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="DeltaForceMaa Windows 11 Fluent Desktop GUI")
+    parser = argparse.ArgumentParser(description="MaaDeltaForce Windows 11 Fluent Desktop GUI")
     parser.add_argument(
         "--screenshot-dir",
         default="",
@@ -45,7 +45,7 @@ def main() -> int:
 
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
-    app.setApplicationName("DeltaForceMaa")
+    app.setApplicationName("MaaDeltaForce")
     app.setFont(QFont("Microsoft YaHei UI", 10))
     _preload_theme()
 

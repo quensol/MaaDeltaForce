@@ -38,12 +38,16 @@ def run_ci_checks() -> int:
     print(f"[CI] JSON validation passed ({len(pipeline_files)} pipelines + 4 manifests)")
 
     # 3. Validate YAML configs & core helpers
+    from agent.accounts import normalize_account_id
     from agent.craft_service import (
         best_match_item,
         load_static_config,
         load_user_config,
         parse_remain_seconds,
+        parse_workbench_level,
     )
+    from agent.native_client import normalize_screencap_mode
+    from agent.notify import WEBHOOK_KEYWORD, format_webhook_message
     from agent.profit_service import clean_recipe_name
     from gui.log_formatter import format_log_entry
 
@@ -51,10 +55,15 @@ def run_ci_checks() -> int:
     ucfg = load_user_config()
     assert set(cfg["departments"].keys()) == {"tech", "work", "medical", "armor"}
     assert "auto_exit_cloud_on_wait" in ucfg
+    assert "auto_exit_native_on_wait" in ucfg
 
     assert clean_recipe_name(".45 ACP Super\u200b") == ".45 ACP Super"
     assert best_match_item(".45 ACP Super", [".45 ACP Super\u200b"])[1] == 100.0
     assert parse_remain_seconds("07:59:44") == 7 * 3600 + 59 * 60 + 44
+    assert parse_workbench_level("Lv.2 ^^") == 2
+    assert normalize_screencap_mode("DXGI") == "dxgi"
+    assert normalize_account_id("acc_01") == "acc_01"
+    assert f"[{WEBHOOK_KEYWORD}]" in format_webhook_message("测试", "内容")
 
     e1 = format_log_entry("[Runner][PROD] 日志目录: foo | save_draw=False")
     assert e1.user_text is None
@@ -71,7 +80,7 @@ def run_portable_smoke(portable_dir: Path) -> int:
         sys.path.insert(0, str(root))
     bat_files = list(root.rglob("*.bat"))
     assert not bat_files, f"Unexpected .bat files in portable release: {bat_files}"
-    assert (root / "DeltaForceMaa.exe").is_file(), "Missing DeltaForceMaa.exe"
+    assert (root / "MaaDeltaForce.exe").is_file(), "Missing MaaDeltaForce.exe"
     assert (root / "config" / "release_mode.json").is_file(), "Missing config/release_mode.json"
     assert not (root / "cloud-shell" / "cache").exists(), "Unexpected cloud-shell/cache in release"
 
@@ -88,8 +97,14 @@ def run_portable_smoke(portable_dir: Path) -> int:
     Toolkit.init_option(str(root))
     res = Resource()
     assert res.post_bundle(str(root / "resource")).wait().succeeded, "Failed to load resource bundle"
+    assert "NativeEnterBlackSiteEntry" in res.node_list, "Missing native_pc.json pipeline nodes"
 
+    import agent.accounts  # noqa: F401
+    import agent.native_client  # noqa: F401
+    import agent.notify  # noqa: F401
     import qfluentwidgets  # noqa: F401
+    import gui.native_overlay  # noqa: F401
+    import gui.pages.accounts  # noqa: F401
     from gui.state import load_release_info
 
     is_rel, ver = load_release_info()

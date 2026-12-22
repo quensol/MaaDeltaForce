@@ -10,6 +10,8 @@ import sys
 import time
 from pathlib import Path
 
+from agent.accounts import DEFAULT_ACCOUNT_ID, get_account_paths, normalize_account_id
+
 try:
     import winreg
 except ImportError:
@@ -113,12 +115,14 @@ def build_command(args: argparse.Namespace) -> list[str]:
         raise FileNotFoundError(f"未找到外壳程序: {SHELL_EXE}")
 
     profile = ENV_PROFILES[args.env]
+    account_id = normalize_account_id(getattr(args, "account", DEFAULT_ACCOUNT_ID))
+    acc_paths = get_account_paths(account_id, env_name=args.env)
     url = args.url or profile["url"]
-    title = args.title or profile["title"]
+    title = args.title or acc_paths.shell_title
     debug_port = args.debug_port if args.debug_port is not None else profile["debug_port"]
-    user_data_dir = Path(args.user_data_dir).resolve() if args.user_data_dir else profile["user_data_dir"].resolve()
+    user_data_dir = Path(args.user_data_dir).resolve() if args.user_data_dir else acc_paths.user_data_dir.resolve()
 
-    if args.env == "dev" and not args.user_data_dir:
+    if args.env == "dev" and not args.user_data_dir and account_id == DEFAULT_ACCOUNT_ID:
         seed_dev_profile_if_needed(
             user_data_dir,
             ENV_PROFILES["prod"]["user_data_dir"].resolve(),
@@ -159,6 +163,7 @@ def build_command(args: argparse.Namespace) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="启动 DeltaForceSS 云游戏套壳浏览器（支持 prod / dev 环境隔离）")
     parser.add_argument("--env", choices=["prod", "dev"], default="prod", help="运行环境：prod=生产(无调试端口), dev=开发(开启 CDP 9229 + 独立缓存)")
+    parser.add_argument("--account", default=DEFAULT_ACCOUNT_ID, help="云游戏账号 ID（默认 default，多账号使用独立 WebView2 缓存与标题）")
     parser.add_argument("--url", default="", help="目标网址（留空则使用当前环境默认值）")
     parser.add_argument("--title", default="", help="窗口标题（留空则按环境自动区分）")
     parser.add_argument("--width", type=int, default=1280, help="客户区宽度 (默认: 1280)")

@@ -318,7 +318,7 @@ def normalize_recipe(recipe: dict[str, Any], level: int | str = "all") -> dict[s
     required_level = int(recipe.get("required_level") or 1)
     if level != "all":
         target_level = int(level)
-        if required_level > target_level:
+        if target_level <= 0 or required_level > target_level:
             return None
     else:
         target_level = None
@@ -435,18 +435,29 @@ def recommend_best_per_place(
     snapshot: dict[str, Any],
     *,
     level: int | str = "all",
+    level_by_place: dict[str, int | str] | None = None,
     sort_by: str = "profit_per_hour",
     complete_only: bool = True,
     top_n: int = 5,
 ) -> dict[str, list[dict[str, Any]]]:
-    """按 4 个制造台分别返回收益最高的 Top N 配方。"""
+    """按 4 个制造台分别返回收益最高的 Top N 配方（支持按制造台传入独立等级，0 级直接返回空列表）。"""
     result: dict[str, list[dict[str, Any]]] = {}
     for option in PLACE_OPTIONS:
         place_id = option["id"]
+        dep_key = option["dfauto"]
+        eff_level: int | str = level
+        if level_by_place:
+            if place_id in level_by_place and level_by_place[place_id] is not None:
+                eff_level = level_by_place[place_id]
+            elif dep_key in level_by_place and level_by_place[dep_key] is not None:
+                eff_level = level_by_place[dep_key]
+        if eff_level != "all" and int(eff_level) <= 0:
+            result[place_id] = []
+            continue
         result[place_id] = query_recipes(
             snapshot,
             place=place_id,
-            level=level,
+            level=eff_level,
             complete_only=complete_only,
             sort_by=sort_by,
             ascending=(sort_by == "time"),

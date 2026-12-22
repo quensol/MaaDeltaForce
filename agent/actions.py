@@ -15,6 +15,13 @@ from maa.context import Context
 from maa.custom_action import CustomAction
 from rapidfuzz import fuzz
 
+from agent.accounts import (
+    DEFAULT_ACCOUNT_ID,
+    AccountPaths,
+    get_account_paths,
+    load_effective_user_config,
+    normalize_account_id,
+)
 from agent.craft_service import (
     DEPARTMENTS,
     DEPARTMENT_LABELS,
@@ -27,8 +34,17 @@ from agent.craft_service import (
     normalize_ocr_text,
     parse_price,
     parse_remain_seconds,
+    parse_workbench_level,
     resolve_wait_list,
 )
+from agent.native_client import (
+    ensure_window_ready_for_interaction,
+    find_launcher_window,
+    find_native_game_window,
+    is_hwnd_alive,
+    minimize_window,
+)
+from agent.notify import format_webhook_message, send_webhook_notification
 from agent.profit_service import (
     DEFAULT_EXCLUDE_NAMES,
     add_persisted_exclude,
@@ -64,6 +80,8 @@ class BlackSiteFetchProfitsAction(CustomAction):
         min_hourly_profit = float(params.get("min_hourly_profit", 0.0))
         exclude = params.get("exclude", list(DEFAULT_EXCLUDE_NAMES))
         sync_user_cfg = bool(params.get("sync_user_config", False))
+        account_id = normalize_account_id(params.get("account_id"))
+        acc_paths = get_account_paths(account_id)
 
         try:
             plan = fetch_best_hourly_plan(
@@ -71,17 +89,19 @@ class BlackSiteFetchProfitsAction(CustomAction):
                 top_n=top_n,
                 min_hourly_profit=min_hourly_profit,
                 exclude=exclude,
+                save_path=acc_paths.profit_plan_path,
+                exclude_path=acc_paths.profit_exclude_path,
             )
             print_profit_plan(plan)
             if sync_user_cfg:
-                sync_plan_to_user_config(plan)
-                print("[ProfitPlan] 已将各部门每小时利润第 1 名同步写入 user_config.yaml")
+                sync_plan_to_user_config(plan, path=acc_paths.user_config_path)
+                print(f"[ProfitPlan] 已将各部门每小时利润第 1 名同步写入 {acc_paths.user_config_path.name}")
             return CustomAction.RunResult(success=True)
         except Exception as exc:
             print(f"[ProfitPlan] 联机获取收益方案失败: {exc}")
-            cached = load_cached_profit_plan()
+            cached = load_cached_profit_plan(path=acc_paths.profit_plan_path)
             if cached:
-                print("[ProfitPlan] 将回退使用本地缓存的 config/profit_plan.json")
+                print(f"[ProfitPlan] 将回退使用本地缓存的 {acc_paths.profit_plan_path}")
                 print_profit_plan(cached)
                 return CustomAction.RunResult(success=True)
             return CustomAction.RunResult(success=False)
@@ -102,11 +122,57 @@ class BlackSiteCraftOrchestrator(CustomAction):
         self.static_cfg = load_static_config()
         self.coords = get_720p_coords(self.static_cfg)
         self.last_sleep_request: dict[str, Any] | None = None
+        self._controller_mode: str = "cloud"
+        self._enter_task: str = "EnterBlackSiteEntry"
+        self._native_hwnd: int = 0
+        self._native_focus_before_action: bool = True
+        self._native_minimize_on_wait: bool = False
+        self._native_window_regex: str = r"三角洲行动"
+        self._account_id: str = DEFAULT_ACCOUNT_ID
+        self._account_name: str = ""
+        self._detected_levels: dict[str, int | None] = {}
+
+    def _account_paths(self) -> AccountPaths:
+        return get_account_paths(
+            self._account_id,
+            account_name=self._account_name or None,
+        )
+
+    def _account_prefix(self) -> str:
+        if self._account_name and (self._account_id != DEFAULT_ACCOUNT_ID or self._account_name != "默认主号"):
+            return f"【{self._account_name}】"
+        return ""
+
+    def _load_effective_user_cfg(self) -> dict[str, Any]:
+        if self._account_id == DEFAULT_ACCOUNT_ID:
+            return load_user_config()
+        return load_effective_user_config(self._account_id)
+
+    def _resolve_active_native_hwnd(self) -> int:
+        if self._native_hwnd and is_hwnd_alive(self._native_hwnd):
+            return self._native_hwnd
+        win = find_native_game_window(window_regex=self._native_window_regex)
+        if win is not None:
+            self._native_hwnd = win.hwnd
+            return win.hwnd
+        return 0
+
+    def _ensure_native_window_ready(self) -> None:
+        if self._controller_mode != "native" or not self._native_focus_before_action:
+            return
+        hwnd = self._resolve_active_native_hwnd()
+        if hwnd:
+            ensure_window_ready_for_interaction(hwnd, bring_to_front=True)
 
     # ---------- MaaFramework 原子操作封装（全 720p 坐标） ----------
 
     def _grab_image(self, context: Context) -> np.ndarray:
         img = context.tasker.controller.post_screencap().wait().get()
+        if img is None and self._controller_mode == "native":
+            hwnd = self._resolve_active_native_hwnd()
+            if hwnd:
+                ensure_window_ready_for_interaction(hwnd, bring_to_front=self._native_focus_before_action)
+                img = context.tasker.controller.post_screencap().wait().get()
         if img is None:
             raise RuntimeError("MaaFramework 截图失败（返回 None）")
         return img
@@ -199,6 +265,64 @@ class BlackSiteCraftOrchestrator(CustomAction):
     def _scan_all_departments(self, context: Context, image: np.ndarray) -> dict[str, tuple[int, str]]:
         return {dep: self._scan_department_status(context, image, dep) for dep in DEPARTMENTS}
 
+    def _scan_department_level(self, context: Context, image: np.ndarray, dep: str) -> int | None:
+        """从特勤处主页面制造台卡片 OCR 识别该台当前等级（0..3；无法可靠识别返回 None）。"""
+        dc = self.coords["dash_page"].get(dep) or {}
+        level_roi = dc.get("level_roi")
+        if not level_roi:
+            return None
+        try:
+            reco = context.run_recognition(
+                "BlackSiteScanLevel",
+                image,
+                pipeline_override={"BlackSiteScanLevel": {"roi": level_roi}},
+            )
+        except Exception:
+            return None
+        if not reco:
+            return None
+        texts: list[str] = []
+        if getattr(reco, "all_results", None):
+            for r in reco.all_results:
+                t = getattr(r, "text", "")
+                if t:
+                    texts.append(str(t))
+        if not texts and getattr(reco, "best_result", None) is not None:
+            t = getattr(reco.best_result, "text", "")
+            if t:
+                texts.append(str(t))
+        if not texts:
+            return None
+        for t in texts:
+            lv = parse_workbench_level(t)
+            if lv is not None:
+                return lv
+        return parse_workbench_level(" ".join(texts))
+
+    def _scan_all_department_levels(self, context: Context, image: np.ndarray) -> dict[str, int | None]:
+        return {dep: self._scan_department_level(context, image, dep) for dep in DEPARTMENTS}
+
+    @staticmethod
+    def _merge_effective_levels(
+        profit_level: int | str,
+        detected_levels: dict[str, int | None],
+    ) -> dict[str, int | str]:
+        """结合手动设定等级上限与页面实时 OCR 等级，得到每个部门最终生效等级。"""
+        manual_cap: int | None = None
+        if str(profit_level or "all").strip().lower() != "all":
+            try:
+                manual_cap = max(0, min(3, int(profit_level)))
+            except Exception:
+                manual_cap = None
+        effective: dict[str, int | str] = {}
+        for dep in DEPARTMENTS:
+            ocr_lv = detected_levels.get(dep)
+            if ocr_lv is not None:
+                effective[dep] = min(ocr_lv, manual_cap) if manual_cap is not None else ocr_lv
+            elif manual_cap is not None:
+                effective[dep] = manual_cap
+        return effective
+
     def _build_reference_list(self, dep: str, category: str | None, target: str) -> list[str]:
         dep_catalog = self.static_cfg["departments"].get(dep) or {}
         if category and category in dep_catalog:
@@ -263,7 +387,10 @@ class BlackSiteCraftOrchestrator(CustomAction):
         if self._is_locked_by_prerequisite(btn_text, hint_text):
             reason = hint_text or f"按钮显示: {btn_text}"
             print(f"[MaaCraft] ⚠️ 检测到制造门槛，自动标记排除 {target} ({reason})")
-            add_persisted_exclude(target, dep=dep, reason=reason)
+            if self._account_id == DEFAULT_ACCOUNT_ID:
+                add_persisted_exclude(target, dep=dep, reason=reason)
+            else:
+                add_persisted_exclude(target, dep=dep, reason=reason, path=self._account_paths().profit_exclude_path)
             return False
 
         # 若缺少材料，走新版“一键补齐”清单
@@ -349,7 +476,10 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 return False
             self._last_confirmed_craft = (dep, state, raw, time.time())
             if consume_config:
-                consume_queue_item(dep)
+                if self._account_id == DEFAULT_ACCOUNT_ID:
+                    consume_queue_item(dep)
+                else:
+                    consume_queue_item(dep, path=self._account_paths().user_config_path)
             return True
 
         print(f"[MaaCraft] {target} 当前按钮状态无法直接生产 ({btn_text!r})，跳过")
@@ -487,27 +617,39 @@ class BlackSiteCraftOrchestrator(CustomAction):
         profit_top_n: int,
         profit_min_hourly: float,
         profit_exclude: list[str],
+        department_levels: dict[str, int | str] | None = None,
     ) -> tuple[dict[str, list[tuple[str | None, str, str]]], bool]:
         """
         返回 ({dep: [(category_or_None, target_name, meta_desc), ...]}, consume_user_config)。
         """
+        acc_paths = self._account_paths()
         if use_profit_plan:
             plan = None
             if refresh_profit:
                 try:
-                    plan = fetch_best_hourly_plan(
-                        level=profit_level,
-                        top_n=profit_top_n,
-                        min_hourly_profit=profit_min_hourly,
-                        exclude=profit_exclude,
-                    )
+                    fetch_kwargs: dict[str, Any] = {
+                        "level": profit_level,
+                        "top_n": profit_top_n,
+                        "min_hourly_profit": profit_min_hourly,
+                        "exclude": profit_exclude,
+                    }
+                    if department_levels:
+                        fetch_kwargs["department_levels"] = dict(department_levels)
+                    if self._account_id != DEFAULT_ACCOUNT_ID:
+                        fetch_kwargs["save_path"] = acc_paths.profit_plan_path
+                        fetch_kwargs["exclude_path"] = acc_paths.profit_exclude_path
+                    plan = fetch_best_hourly_plan(**fetch_kwargs)
                     print_profit_plan(plan)
                 except Exception as exc:
                     print(f"[MaaCraft] 实时拉取收益失败，尝试读取本地缓存: {exc}")
             if plan is None:
-                plan = load_cached_profit_plan()
+                plan = (
+                    load_cached_profit_plan()
+                    if self._account_id == DEFAULT_ACCOUNT_ID
+                    else load_cached_profit_plan(path=acc_paths.profit_plan_path)
+                )
                 if plan is not None:
-                    print("[MaaCraft] 使用本地缓存收益方案 config/profit_plan.json")
+                    print(f"[MaaCraft] 使用本地缓存收益方案 {acc_paths.profit_plan_path}")
                     print_profit_plan(plan)
 
             if plan is not None:
@@ -524,7 +666,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
             print("[MaaCraft] 无可用联机收益方案，回退到 user_config.yaml 队列")
 
-        user_cfg = load_user_config()
+        user_cfg = self._load_effective_user_cfg()
         wait_list = resolve_wait_list(self.static_cfg, user_cfg)
         result = {dep: [] for dep in DEPARTMENTS}
         for dep, entry in wait_list.items():
@@ -544,28 +686,46 @@ class BlackSiteCraftOrchestrator(CustomAction):
             return normalize_ocr_text(getattr(reco.best_result, "text", "安全验证"))
         return None
 
+    def _run_recognized_node_action(
+        self, context: Context, image: np.ndarray, node: str, error_msg: str
+    ) -> bool:
+        reco = context.run_recognition(node, image)
+        if not (reco and reco.hit):
+            return False
+        box = getattr(reco, "box", None)
+        if box is None and reco.best_result is not None:
+            box = getattr(reco.best_result, "box", None)
+        if box is None:
+            return False
+        result = context.run_action(node, box=box)
+        if not result or not result.success:
+            raise RuntimeError(error_msg)
+        return True
+
     def _dismiss_popup_confirm(self, context: Context, image: np.ndarray) -> bool:
         """安全点击识别到的通用确认/确定弹窗，先排查安全验证，再显式传入识别 box 并校验点击结果。"""
         sec_hint = self._check_security_verify(context, image)
         if sec_hint:
             raise SecurityVerifyRequiredError(sec_hint)
-        confirm = context.run_recognition("BlackSiteDismissPopupConfirm", image)
-        if not (confirm and confirm.hit):
-            return False
-        box = getattr(confirm, "box", None)
-        if box is None and confirm.best_result is not None:
-            box = getattr(confirm.best_result, "box", None)
-        if box is None:
-            return False
-        result = context.run_action("BlackSiteDismissPopupConfirm", box=box)
-        if not result or not result.success:
-            raise RuntimeError("提示弹窗确认按钮点击失败")
-        return True
+        return self._run_recognized_node_action(
+            context, image, "BlackSiteDismissPopupConfirm", "提示弹窗确认按钮点击失败"
+        )
+
+    def _dismiss_anti_cheat_notice(self, context: Context, image: np.ndarray) -> bool:
+        """识别并点击取消「安装反作弊预启动模式」弹窗，防止阻断进入特勤处或制造流程。"""
+        if self._run_recognized_node_action(
+            context, image, "PopupDismissAntiCheatNotice", "反作弊预启动提示弹窗取消按钮点击失败"
+        ):
+            print("[MaaCraft] 检测到反作弊预启动安装提示，已自动点击「取消」关闭")
+            return True
+        return False
 
     def _notify_security_verify(self, reason: str, webhook_url: str = "") -> None:
-        msg = (
-            f"[账号安全验证告警] 交易处购买触发安全验证（{reason}），"
-            "已立即中止本轮购买避免加重风控，请打开云游戏窗口扫码解锁后再继续。"
+        client_desc = "本地《三角洲行动》客户端窗口" if self._controller_mode == "native" else "云游戏窗口"
+        prefix = self._account_prefix()
+        msg = format_webhook_message(
+            "账号安全验证告警",
+            f"{prefix}交易处购买触发安全验证（{reason}），已立即中止本轮购买避免加重风控，请打开{client_desc}扫码解锁后再继续。",
         )
         print(f"[MaaCraft] ⚠️ {msg}")
 
@@ -579,28 +739,16 @@ class BlackSiteCraftOrchestrator(CustomAction):
             pass
 
         if webhook_url:
-            try:
-                body = json.dumps(
-                    {
-                        "msg_type": "text",
-                        "msgtype": "text",
-                        "title": "三角洲账号安全验证提醒",
-                        "content": {"text": msg},
-                        "text": {"content": msg},
-                    },
-                    ensure_ascii=False,
-                ).encode("utf-8")
-                req = urllib.request.Request(
-                    webhook_url,
-                    data=body,
-                    headers={"Content-Type": "application/json; charset=utf-8"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=5):
-                    pass
+            ok, detail = send_webhook_notification(
+                webhook_url,
+                title="MaaDeltaForce 账号安全验证提醒",
+                message=msg,
+                timeout=5.0,
+            )
+            if ok:
                 print("[MaaCraft] 已发送安全验证 Webhook 告警通知")
-            except Exception as exc:
-                print(f"[MaaCraft] 发送安全验证 Webhook 失败（忽略）: {exc}")
+            else:
+                print(f"[MaaCraft] 发送安全验证 Webhook 失败（忽略）: {detail}")
 
     def _is_outside_blacksite(self, context: Context, image: np.ndarray) -> bool:
         """检测是否已误退到大厅/ESC菜单/3D备战界面，避免继续盲按 Esc。"""
@@ -614,14 +762,17 @@ class BlackSiteCraftOrchestrator(CustomAction):
         """若当前停留在提示弹窗/子页面/甚至大厅与ESC菜单，安全恢复到特勤处制造主页面。"""
         for _ in range(3):
             img = self._grab_image(context)
-            if self._is_on_craft_page(context, img):
-                return img
             sec_hint = self._check_security_verify(context, img)
             if sec_hint:
                 raise SecurityVerifyRequiredError(sec_hint)
+            if self._dismiss_anti_cheat_notice(context, img):
+                time.sleep(0.5)
+                continue
+            if self._is_on_craft_page(context, img):
+                return img
             if allow_enter and self._is_outside_blacksite(context, img):
-                print("[MaaCraft] 检测到已不在特勤处内（大厅/ESC菜单），调用 EnterBlackSiteEntry 自动返回...")
-                context.run_task("EnterBlackSiteEntry")
+                print(f"[MaaCraft] 检测到已不在特勤处内（大厅/ESC菜单），调用 {self._enter_task} 自动返回...")
+                context.run_task(self._enter_task)
                 img = self._grab_image(context)
                 if self._is_on_craft_page(context, img):
                     return img
@@ -634,8 +785,8 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
         img = self._grab_image(context)
         if allow_enter and not self._is_on_craft_page(context, img):
-            print("[MaaCraft] 多次返回未见特勤处主界面，调用 EnterBlackSiteEntry 兜底恢复...")
-            context.run_task("EnterBlackSiteEntry")
+            print(f"[MaaCraft] 多次返回未见特勤处主界面，调用 {self._enter_task} 兜底恢复...")
+            context.run_task(self._enter_task)
             img = self._grab_image(context)
         return img
 
@@ -658,8 +809,10 @@ class BlackSiteCraftOrchestrator(CustomAction):
             last_after_img = after_img
             if not self._is_on_craft_page(context, after_img):
                 return True
-            # 若存在未遮挡左上角“技术中心”的局部确认弹窗，尝试先关闭再重试
-            if self._dismiss_popup_confirm(context, after_img):
+            # 若存在未遮挡左上角“技术中心”的局部确认弹窗或反作弊安装提示，先关闭再重试
+            if self._dismiss_anti_cheat_notice(context, after_img):
+                time.sleep(0.5)
+            elif self._dismiss_popup_confirm(context, after_img):
                 print(f"[MaaCraft] 点击 {label} 后检测到局部弹窗，尝试关闭后重试...")
                 time.sleep(0.5)
             if attempt + 1 < max_attempts:
@@ -680,7 +833,11 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
     def _notify_stash_full(self, dep: str, reason: str, webhook_url: str = "") -> None:
         label = DEPARTMENT_LABELS[dep]
-        msg = f"[特勤处满仓告警] {label}({dep}) 产物无法领取（{reason}），已跳过该部门，其余部门继续运行，请上线清理仓库。"
+        prefix = self._account_prefix()
+        msg = format_webhook_message(
+            "特勤处满仓告警",
+            f"{prefix}{label}({dep}) 产物无法领取（{reason}），已跳过该部门，其余部门继续运行，请上线清理仓库。",
+        )
         print(f"[MaaCraft] ⚠️ {msg}")
 
         # 1. 本地蜂鸣提醒（非阻塞，失败忽略）
@@ -695,7 +852,7 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
         # 2. 落盘告警状态，便于外部监控/UI读取
         try:
-            alert_path = PROJECT_ROOT / "config" / "stash_alert.json"
+            alert_path = self._account_paths().stash_alert_path
             existing: dict[str, Any] = {}
             if alert_path.is_file():
                 try:
@@ -724,33 +881,21 @@ class BlackSiteCraftOrchestrator(CustomAction):
         except Exception as exc:
             print(f"[MaaCraft] 写入 stash_alert.json 失败（忽略）: {exc}")
 
-        # 3. 可选 Webhook 推送（兼容飞书/钉钉/通用 JSON Webhook）
+        # 3. 可选 Webhook 推送（兼容飞书/钉钉/企业微信/通用 JSON Webhook）
         if webhook_url:
-            try:
-                body = json.dumps(
-                    {
-                        "msg_type": "text",
-                        "msgtype": "text",
-                        "title": "三角洲特勤处满仓提醒",
-                        "content": {"text": msg},
-                        "text": {"content": msg},
-                    },
-                    ensure_ascii=False,
-                ).encode("utf-8")
-                req = urllib.request.Request(
-                    webhook_url,
-                    data=body,
-                    headers={"Content-Type": "application/json; charset=utf-8"},
-                    method="POST",
-                )
-                with urllib.request.urlopen(req, timeout=5):
-                    pass
+            ok, detail = send_webhook_notification(
+                webhook_url,
+                title="MaaDeltaForce 特勤处满仓提醒",
+                message=msg,
+                timeout=5.0,
+            )
+            if ok:
                 print("[MaaCraft] 已发送满仓 Webhook 通知")
-            except Exception as exc:
-                print(f"[MaaCraft] 发送满仓 Webhook 失败（忽略）: {exc}")
+            else:
+                print(f"[MaaCraft] 发送满仓 Webhook 失败（忽略）: {detail}")
 
     def _clear_stash_alert_if_resolved(self, dep: str) -> None:
-        alert_path = PROJECT_ROOT / "config" / "stash_alert.json"
+        alert_path = self._account_paths().stash_alert_path
         if not alert_path.is_file():
             return
         try:
@@ -825,31 +970,53 @@ class BlackSiteCraftOrchestrator(CustomAction):
         status: dict[str, tuple[int, str]],
         stash_full_deps: set[str] | None = None,
         finish_ts_map: dict[str, float] | None = None,
+        levels_map: dict[str, int | None] | None = None,
     ) -> None:
-        """将当前 4 个制造台状态与预计完工时间戳原子落盘到 config/bench_state.json，供 GUI 实时同步与重启后继续倒计时。"""
+        """将当前 4 个制造台状态、预计完工时间戳与 OCR 等级原子落盘到 bench_state.json，供 GUI 实时同步。"""
         blocked = stash_full_deps or set()
         ts_map = finish_ts_map or {}
+        lv_map = levels_map if levels_map is not None else (getattr(self, "_detected_levels", None) or {})
+        prev_levels: dict[str, int] = {}
+        path = self._account_paths().bench_state_path
+        if path.is_file():
+            try:
+                prev_raw = json.loads(path.read_text(encoding="utf-8")).get("benches") or {}
+                for dep in DEPARTMENTS:
+                    plv = (prev_raw.get(dep) or {}).get("level")
+                    if isinstance(plv, int) and 0 <= plv <= 3:
+                        prev_levels[dep] = plv
+            except Exception:
+                pass
+
         now = time.time()
         benches: dict[str, dict[str, Any]] = {}
         for dep in DEPARTMENTS:
             state, _ = status.get(dep, (-2, ""))
-            if dep in blocked:
-                benches[dep] = {"status": "stash_full", "finish_ts": 0.0, "note": "仓库空间不足，等待人工清仓"}
+            lv_val = lv_map.get(dep)
+            if lv_val is None and dep in prev_levels:
+                lv_val = prev_levels[dep]
+
+            if lv_val == 0:
+                entry: dict[str, Any] = {"status": "unbuilt", "finish_ts": 0.0, "note": "未建造 (Lv.0)"}
+            elif dep in blocked:
+                entry = {"status": "stash_full", "finish_ts": 0.0, "note": "仓库空间不足，等待人工清仓"}
             elif state == -2:
-                benches[dep] = {"status": "idle", "finish_ts": 0.0, "note": "当前空闲"}
+                entry = {"status": "idle", "finish_ts": 0.0, "note": "当前空闲"}
             elif state == -1:
-                benches[dep] = {"status": "completed", "finish_ts": 0.0, "note": "已完成，待领取"}
+                entry = {"status": "completed", "finish_ts": 0.0, "note": "已完成，待领取"}
             else:
                 ft = float(ts_map.get(dep) or 0.0)
                 if ft <= 0.0:
                     ft = now + int(state)
-                benches[dep] = {
+                entry = {
                     "status": "crafting",
                     "finish_ts": round(ft, 3),
                     "note": "制造中",
                 }
+            if lv_val is not None:
+                entry["level"] = int(lv_val)
+            benches[dep] = entry
         try:
-            path = PROJECT_ROOT / "config" / "bench_state.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = path.with_name(f"{path.name}.{os.getpid()}.tmp")
             tmp_path.write_text(
@@ -878,19 +1045,15 @@ class BlackSiteCraftOrchestrator(CustomAction):
         profit_min_hourly = float(params.get("profit_min_hourly", 0.0))
         profit_exclude = list(params.get("profit_exclude", list(DEFAULT_EXCLUDE_NAMES)))
 
-        user_cfg = load_user_config()
+        user_cfg = self._load_effective_user_cfg()
         webhook_url = str(params.get("notify_webhook_url") or user_cfg.get("notify_webhook_url") or "").strip()
 
-        candidates_map, consume_config = self._resolve_department_candidates(
-            use_profit_plan=use_profit_plan,
-            refresh_profit=refresh_profit,
-            profit_level=profit_level,
-            profit_top_n=profit_top_n,
-            profit_min_hourly=profit_min_hourly,
-            profit_exclude=profit_exclude,
-        )
-
+        if not dry_run:
+            self._ensure_native_window_ready()
         img = self._grab_image(context)
+        if not dry_run and self._dismiss_anti_cheat_notice(context, img):
+            time.sleep(0.5)
+            img = self._grab_image(context)
         if not self._is_on_craft_page(context, img):
             sec_hint = self._check_security_verify(context, img)
             if sec_hint:
@@ -899,10 +1062,35 @@ class BlackSiteCraftOrchestrator(CustomAction):
             if dry_run:
                 raise RuntimeError("当前不在特勤处制造主页面（dry_run 模式不自动跳转）")
             print("[MaaCraft] 当前不在特勤处制造主页面，尝试自动进入...")
-            context.run_task("EnterBlackSiteEntry")
+            context.run_task(self._enter_task)
             img = self._grab_image(context)
             if not self._is_on_craft_page(context, img):
                 raise RuntimeError("无法进入特勤处制造主页面，请检查游戏画面")
+
+        detected_levels = self._scan_all_department_levels(context, img)
+        self._detected_levels = dict(detected_levels)
+        effective_levels = self._merge_effective_levels(profit_level, detected_levels)
+        if any(v is not None for v in detected_levels.values()):
+            lv_parts = [
+                f"{DEPARTMENT_LABELS[d]} "
+                + (
+                    "Lv.0(未建造)"
+                    if detected_levels.get(d) == 0
+                    else (f"Lv.{detected_levels[d]}" if detected_levels.get(d) is not None else "未知")
+                )
+                for d in DEPARTMENTS
+            ]
+            print(f"[MaaCraft] {self._account_prefix()}已识别各制造台等级：{' | '.join(lv_parts)}")
+
+        candidates_map, consume_config = self._resolve_department_candidates(
+            use_profit_plan=use_profit_plan,
+            refresh_profit=refresh_profit,
+            profit_level=profit_level,
+            profit_top_n=profit_top_n,
+            profit_min_hourly=profit_min_hourly,
+            profit_exclude=profit_exclude,
+            department_levels=effective_levels or None,
+        )
 
         status = self._scan_all_departments(context, img)
         scan_ts = time.time()
@@ -917,7 +1105,11 @@ class BlackSiteCraftOrchestrator(CustomAction):
         for dep in DEPARTMENTS:
             state, raw = status[dep]
             label = DEPARTMENT_LABELS[dep]
-            if state == -2:
+            dep_lv = detected_levels.get(dep)
+            lv_tag = f"[Lv.{dep_lv}] " if dep_lv is not None else ""
+            if dep_lv == 0:
+                desc = "未建造(已跳过)"
+            elif state == -2:
                 desc = "空闲中"
             elif state == -1:
                 desc = "已完成(待领取)"
@@ -927,10 +1119,10 @@ class BlackSiteCraftOrchestrator(CustomAction):
             plan_desc = f"{cands[0][1]} ({cands[0][2]})" if cands else "None"
             if len(cands) > 1:
                 plan_desc += f" [+{len(cands) - 1}备选]"
-            print(f"  - {label}({dep:<7}): {desc:<18} | {raw} | 目标={plan_desc}")
+            print(f"  - {label}({dep:<7}): {lv_tag}{desc:<18} | {raw} | 目标={plan_desc}")
 
         if dry_run:
-            return [s for s, _ in status.values() if s >= 0], set(), set()
+            return [s for dep, (s, _) in status.items() if s >= 0 and detected_levels.get(dep) != 0], set(), set()
 
         stash_full_deps: set[str] = set()
         failed_deps: set[str] = set()
@@ -938,6 +1130,8 @@ class BlackSiteCraftOrchestrator(CustomAction):
         for dep in DEPARTMENTS:
             if context.tasker.stopping:
                 break
+            if detected_levels.get(dep) == 0:
+                continue
             state, _ = status[dep]
             click_pt = self.coords["dash_page"][dep]["click_point"]
 
@@ -1030,6 +1224,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
         for dep in DEPARTMENTS:
             state, _ = final_status[dep]
             label = DEPARTMENT_LABELS[dep]
+            if detected_levels.get(dep) == 0:
+                print(f"  - {label}({dep:<7}): 未建造 (Lv.0，已跳过)")
+                continue
             if dep in stash_full_deps:
                 print(f"  - {label}({dep:<7}): 已完成（仓库满跳过，等待人工清仓）")
                 continue
@@ -1101,6 +1298,50 @@ class BlackSiteCraftOrchestrator(CustomAction):
             print(f"[MaaCraft] ⚠️ 尝试退出云游戏时出现异常（将回退为在线保活等待）: {exc}")
             return False
 
+    def _exit_native_game_for_wait(self, context: Context) -> bool:
+        """在本地 PC 客户端长时间等待前尝试通过游戏内 ESC 菜单安全退出。"""
+        try:
+            self._ensure_native_window_ready()
+            context.run_task("NativeExitGameEntry")
+            return True
+        except Exception as exc:
+            print(f"[MaaCraft] ⚠️ 尝试通过菜单退出本地游戏时出现异常（将由运行器安全关闭窗口）: {exc}")
+            return True
+
+    def _sleep_native_wait(
+        self,
+        context: Context,
+        total_sec: int,
+        interval: int,
+        *,
+        minimize_on_wait: bool = False,
+    ) -> None:
+        wake_at = datetime.now() + timedelta(seconds=total_sec)
+        if minimize_on_wait and total_sec >= 45:
+            hwnd = self._resolve_active_native_hwnd()
+            if hwnd and minimize_window(hwnd):
+                print("[MaaCraft] 等待期间已自动最小化本地游戏窗口（不遮挡桌面），到期前将自动唤醒收菜")
+        keep_desc = f"保活间隔={interval}s" if interval > 0 else "已关闭保活（不抢占键鼠）"
+        print(
+            f"[MaaCraft] 本地 PC 等待 {total_sec // 3600}:{(total_sec % 3600) // 60:02d}:{total_sec % 60:02d} "
+            f"（预计 {wake_at.strftime('%H:%M:%S')} 自动唤醒收菜，{keep_desc}）"
+        )
+        remaining = total_sec
+        spot = self.coords["list_black_spot"]
+        while remaining > 0 and not context.tasker.stopping:
+            step = min(remaining, interval if interval > 0 else 5)
+            for _ in range(step):
+                if context.tasker.stopping:
+                    return
+                time.sleep(1)
+            remaining -= step
+            if remaining > 0 and interval > 0 and not context.tasker.stopping:
+                try:
+                    self._ensure_native_window_ready()
+                    self._hover(context, spot[0], spot[1])
+                except Exception as exc:
+                    print(f"[MaaCraft] 本地保活悬停失败（忽略）: {exc}")
+
     def _sleep_while_exited(self, context: Context, total_sec: int, lead_sec: int) -> None:
         wake_at = datetime.now() + timedelta(seconds=total_sec)
         print(
@@ -1112,6 +1353,17 @@ class BlackSiteCraftOrchestrator(CustomAction):
             if context.tasker.stopping:
                 return
             time.sleep(1)
+
+    @staticmethod
+    def _load_live_native_launch_path() -> str:
+        try:
+            gs_path = PROJECT_ROOT / "config" / "gui_settings.json"
+            if gs_path.is_file():
+                gs_data = json.loads(gs_path.read_text(encoding="utf-8"))
+                return str(gs_data.get("native_launch_path") or "").strip()
+        except Exception:
+            pass
+        return ""
 
     @staticmethod
     def _resolve_bool_setting(params: dict[str, Any], user_cfg: dict[str, Any], key: str, default: bool) -> bool:
@@ -1142,8 +1394,22 @@ class BlackSiteCraftOrchestrator(CustomAction):
 
         dry_run = bool(params.get("dry_run", False))
         loop = bool(params.get("loop", False))
+        multi_account_rotation = bool(params.get("multi_account_rotation", False))
         keepalive_interval = int(params.get("keepalive_interval", 180))
         runner_handles_shell_sleep = bool(params.get("runner_handles_shell_sleep", False))
+        runner_handles_native_sleep = bool(params.get("runner_handles_native_sleep", False))
+        self._controller_mode = str(params.get("controller_mode") or "cloud")
+        self._enter_task = str(
+            params.get("enter_task")
+            or ("NativeEnterBlackSiteEntry" if self._controller_mode == "native" else "EnterBlackSiteEntry")
+        )
+        self._native_hwnd = int(params.get("native_hwnd") or 0)
+        self._native_focus_before_action = bool(params.get("native_focus_before_action", True))
+        self._native_minimize_on_wait = bool(params.get("native_minimize_on_wait", False))
+        self._native_window_regex = str(params.get("native_window_regex") or r"三角洲行动")
+        self._account_id = normalize_account_id(params.get("account_id"))
+        self._account_name = str(params.get("account_name") or "").strip()
+        is_native = self._controller_mode == "native"
 
         self.last_sleep_request = None
         cycle_idx = int(params.get("cycle_idx", 0))
@@ -1151,33 +1417,57 @@ class BlackSiteCraftOrchestrator(CustomAction):
             try:
                 remain_times, stash_full_deps, failed_deps = self._run_one_cycle(context, params, cycle_idx)
             except SecurityVerifyRequiredError as exc:
-                # 账号触发交易安全验证/冻结时绝不继续重连撞墙，若开启了省时长退出则先退游释放时长再安全停止
+                # 账号触发交易安全验证/冻结时绝不继续重连撞墙，若开启了省时长/省功耗退出则先退游再安全停止
                 user_cfg = load_user_config()
-                auto_exit_cloud = self._resolve_bool_setting(params, user_cfg, "auto_exit_cloud_on_wait", True)
-                if loop and auto_exit_cloud and not context.tasker.stopping:
-                    print("[MaaCraft] 正在安全退出云游戏以节省时长，等待人工扫码解锁...")
-                    if self._exit_cloud_game_for_wait(context) and runner_handles_shell_sleep:
-                        self.last_sleep_request = {
-                            "action": "close_shell_and_stop",
-                            "reason": str(exc),
-                            "cycle_idx": cycle_idx,
-                        }
+                if is_native:
+                    auto_exit_native = self._resolve_bool_setting(params, user_cfg, "auto_exit_native_on_wait", False)
+                    if loop and auto_exit_native and not context.tasker.stopping:
+                        print("[MaaCraft] 正在安全关闭本地游戏，等待人工扫码解锁...")
+                        self._exit_native_game_for_wait(context)
+                        if runner_handles_native_sleep:
+                            self.last_sleep_request = {
+                                "action": "close_native_and_stop",
+                                "reason": str(exc),
+                                "cycle_idx": cycle_idx,
+                            }
+                else:
+                    auto_exit_cloud = self._resolve_bool_setting(params, user_cfg, "auto_exit_cloud_on_wait", True)
+                    if (loop or multi_account_rotation) and auto_exit_cloud and not context.tasker.stopping:
+                        print(f"[MaaCraft] {self._account_prefix()}正在安全退出云游戏以节省时长，等待人工扫码解锁...")
+                        exited_ok = self._exit_cloud_game_for_wait(context)
+                        if (exited_ok or multi_account_rotation) and runner_handles_shell_sleep:
+                            self.last_sleep_request = {
+                                "action": "close_shell_and_stop",
+                                "reason": str(exc),
+                                "account_id": self._account_id,
+                                "account_name": self._account_name,
+                                "cycle_idx": cycle_idx,
+                            }
                 return CustomAction.RunResult(success=False)
             except Exception as exc:
                 if context.tasker.stopping:
                     return CustomAction.RunResult(success=True)
                 err_msg = str(exc)
-                print(f"[MaaCraft] ⚠️ 本轮执行异常: {err_msg}")
-                if runner_handles_shell_sleep and loop and not dry_run:
+                print(f"[MaaCraft] ⚠️ {self._account_prefix()}本轮执行异常: {err_msg}")
+                if is_native and runner_handles_native_sleep and loop and not dry_run:
+                    self.last_sleep_request = {
+                        "action": "rebind_native_and_retry",
+                        "reason": err_msg,
+                        "cycle_idx": cycle_idx,
+                    }
+                    return CustomAction.RunResult(success=True)
+                if not is_native and runner_handles_shell_sleep and (loop or multi_account_rotation) and not dry_run:
                     self.last_sleep_request = {
                         "action": "rebind_shell_and_retry",
                         "reason": err_msg,
+                        "account_id": self._account_id,
+                        "account_name": self._account_name,
                         "cycle_idx": cycle_idx,
                     }
                     return CustomAction.RunResult(success=True)
                 return CustomAction.RunResult(success=False)
             cycle_idx += 1
-            if not loop or dry_run:
+            if (not loop and not multi_account_rotation) or dry_run:
                 return CustomAction.RunResult(success=True)
 
             # 每轮实时重读 user_config，支持运行中在 GUI 设置页动态切换
@@ -1187,6 +1477,98 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 or user_cfg.get("stash_full_retry_interval")
                 or 1800
             )
+
+            if remain_times:
+                wait_sec = min(remain_times) + 30
+            elif stash_full_deps:
+                print(f"[MaaCraft] {self._account_prefix()}所有可操作部门均因仓库满暂停，将在 {stash_full_retry // 60} 分钟后复检")
+                wait_sec = stash_full_retry
+            elif failed_deps:
+                names = "、".join(DEPARTMENT_LABELS[d] for d in DEPARTMENTS if d in failed_deps)
+                print(f"[MaaCraft] {self._account_prefix()}{names} 本轮候选均未成功，将在 {stash_full_retry // 60} 分钟后重试（避免无限滚动）")
+                wait_sec = stash_full_retry
+            else:
+                wait_sec = 60
+
+            if multi_account_rotation and not is_native:
+                auto_exit_cloud = self._resolve_bool_setting(params, user_cfg, "auto_exit_cloud_on_wait", True)
+                exit_min_wait = int(
+                    params.get("cloud_exit_min_wait")
+                    or user_cfg.get("cloud_exit_min_wait")
+                    or 600
+                )
+                wake_lead = int(
+                    params.get("cloud_wake_lead_seconds")
+                    or user_cfg.get("cloud_wake_lead_seconds")
+                    or 150
+                )
+                self.last_sleep_request = {
+                    "action": "account_cycle_done",
+                    "account_id": self._account_id,
+                    "account_name": self._account_name,
+                    "wait_sec": int(wait_sec),
+                    "auto_exit_cloud": bool(auto_exit_cloud),
+                    "exit_min_wait": int(exit_min_wait),
+                    "wake_lead": int(wake_lead),
+                    "remain_times": list(remain_times),
+                    "stash_full_deps": sorted(stash_full_deps),
+                    "failed_deps": sorted(failed_deps),
+                    "cycle_idx": cycle_idx,
+                }
+                return CustomAction.RunResult(success=True)
+
+            if is_native:
+                auto_exit_native = self._resolve_bool_setting(params, user_cfg, "auto_exit_native_on_wait", False)
+                native_exit_min_wait = int(
+                    params.get("native_exit_min_wait")
+                    or user_cfg.get("native_exit_min_wait")
+                    or 1200
+                )
+                native_wake_lead = int(
+                    params.get("native_wake_lead_seconds")
+                    or user_cfg.get("native_wake_lead_seconds")
+                    or 180
+                )
+                raw_native_keep = params.get("native_keepalive_interval")
+                if raw_native_keep is None:
+                    raw_native_keep = user_cfg.get("native_keepalive_interval", 0)
+                native_keepalive = max(0, int(raw_native_keep or 0))
+                launch_path_live = str(params.get("native_launch_path") or "").strip()
+                if not launch_path_live:
+                    launch_path_live = self._load_live_native_launch_path()
+                can_relaunch = bool(
+                    launch_path_live or find_launcher_window(include_hidden_tray=True) is not None
+                )
+
+                if auto_exit_native and wait_sec >= native_exit_min_wait and not context.tasker.stopping:
+                    if can_relaunch:
+                        print(
+                            f"[MaaCraft] 距下次收菜还需 {wait_sec // 3600}:{(wait_sec % 3600) // 60:02d}:{wait_sec % 60:02d} "
+                            f"（>= {native_exit_min_wait // 60} 分钟），自动关闭本地游戏以节省功耗..."
+                        )
+                        self._exit_native_game_for_wait(context)
+                        sleep_sec = max(30, wait_sec - native_wake_lead)
+                        if runner_handles_native_sleep:
+                            self.last_sleep_request = {
+                                "action": "close_native_and_sleep",
+                                "sleep_sec": sleep_sec,
+                                "wake_lead": native_wake_lead,
+                                "cycle_idx": cycle_idx,
+                            }
+                            return CustomAction.RunResult(success=True)
+                    else:
+                        print(
+                            "[MaaCraft] 已开启等待期自动关闭本地游戏，但未配置启动器路径，跳过自动关闭以避免到期无法唤醒"
+                        )
+
+                self._sleep_native_wait(
+                    context,
+                    wait_sec,
+                    native_keepalive,
+                    minimize_on_wait=self._native_minimize_on_wait,
+                )
+                continue
+
             auto_exit_cloud = self._resolve_bool_setting(params, user_cfg, "auto_exit_cloud_on_wait", True)
             exit_min_wait = int(
                 params.get("cloud_exit_min_wait")
@@ -1198,18 +1580,6 @@ class BlackSiteCraftOrchestrator(CustomAction):
                 or user_cfg.get("cloud_wake_lead_seconds")
                 or 150
             )
-
-            if remain_times:
-                wait_sec = min(remain_times) + 30
-            elif stash_full_deps:
-                print(f"[MaaCraft] 所有可操作部门均因仓库满暂停，将在 {stash_full_retry // 60} 分钟后复检")
-                wait_sec = stash_full_retry
-            elif failed_deps:
-                names = "、".join(DEPARTMENT_LABELS[d] for d in DEPARTMENTS if d in failed_deps)
-                print(f"[MaaCraft] {names} 本轮候选均未成功，将在 {stash_full_retry // 60} 分钟后重试（避免无限滚动）")
-                wait_sec = stash_full_retry
-            else:
-                wait_sec = 60
 
             if auto_exit_cloud and wait_sec >= exit_min_wait and not context.tasker.stopping:
                 print(

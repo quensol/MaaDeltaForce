@@ -1,6 +1,6 @@
 ; MaaDeltaForce Windows Inno Setup 6 安装包脚本
 ; 命令行编译示例：
-;   iscc /DAppVersion=1.0.0 tools\installer\DeltaForceMaa.iss
+;   iscc /DAppVersion=1.0.0 tools\installer\MaaDeltaForce.iss
 
 #ifndef AppVersion
   #define AppVersion "1.0.0"
@@ -8,8 +8,8 @@
 
 #define AppName "MaaDeltaForce"
 #define AppPublisher "MaaDeltaForce"
-#define AppExeName "DeltaForceMaa.exe"
-#define SourceDir "..\..\release\DeltaForceMaa-v" + AppVersion + "-win64-portable"
+#define AppExeName "MaaDeltaForce.exe"
+#define SourceDir "..\..\release\MaaDeltaForce-v" + AppVersion + "-win64-portable"
 
 [Setup]
 AppId={{8D6B4F30-2A93-4E9C-A7E8-6B514F8C2A10}
@@ -38,6 +38,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+
+[InstallDelete]
+; 覆盖升级自旧版时清理历史启动器文件名
+Type: files; Name: "{app}\DeltaForceMaa.exe"
 
 [Files]
 ; 保留用户已修改的 user_config.yaml（仅在不存在时写入默认模板）

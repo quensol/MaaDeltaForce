@@ -1,4 +1,4 @@
-# DeltaForceMaa 开发环境依赖清单（Python 3.11）
+# MaaDeltaForce 开发环境依赖清单（Python 3.11）
 maafw==5.16.1
 numpy>=2.0.0
 PyYAML>=6.0.2

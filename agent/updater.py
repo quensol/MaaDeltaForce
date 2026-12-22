@@ -113,6 +113,9 @@ PROTECTED_USER_PATHS: tuple[str, ...] = (
     "config/bench_state.json",
     "config/stash_alert.json",
     "config/profit_plan.json",
+    "config/accounts.json",
+    "config/accounts",
+    "config/native_display_backup",
     "cloud-shell/cache",
     "cloud-shell/debug",
     "captures",
@@ -440,8 +443,8 @@ def _fetch_latest_via_web_fallback(
         assets_raw.append({"name": "SHA256SUMS.txt", "browser_download_url": checksum_url, "size": 0})
     else:
         for fname in (
-            f"DeltaForceMaa-v{ver}-app-update.zip",
-            f"DeltaForceMaa-v{ver}-win64-portable.zip",
+            f"MaaDeltaForce-v{ver}-app-update.zip",
+            f"MaaDeltaForce-v{ver}-win64-portable.zip",
             f"MaaDeltaForce-Setup-v{ver}-win64.exe",
             "SHA256SUMS.txt",
         ):
@@ -804,7 +807,7 @@ def launch_portable_update_script(
     生成并脱离父进程启动 PowerShell 原地热替换脚本：
     1. 等待当前进程退出释放文件锁；
     2. 复制更新文件到 app_root，严格跳过 PROTECTED_USER_PATHS；
-    3. 自动重启 DeltaForceMaa.exe 并清理临时解压目录。
+    3. 自动重启 MaaDeltaForce.exe 并清理临时解压目录。
     """
     pid = int(wait_pid if wait_pid is not None else os.getpid())
     relaunch_args = ""
@@ -813,7 +816,9 @@ def launch_portable_update_script(
     elif relaunch_exe is not None:
         target_exe_str = str(relaunch_exe.resolve())
     else:
-        launcher_exe = app_root / "DeltaForceMaa.exe"
+        launcher_exe = app_root / "MaaDeltaForce.exe"
+        if not launcher_exe.is_file():
+            launcher_exe = app_root / "DeltaForceMaa.exe"
         if launcher_exe.is_file():
             target_exe_str = str(launcher_exe.resolve())
         else:
