@@ -544,23 +544,39 @@ class BlackSiteCraftOrchestrator(CustomAction):
             return normalize_ocr_text(getattr(reco.best_result, "text", "安全验证"))
         return None
 
+    def _run_recognized_node_action(
+        self, context: Context, image: np.ndarray, node: str, error_msg: str
+    ) -> bool:
+        reco = context.run_recognition(node, image)
+        if not (reco and reco.hit):
+            return False
+        box = getattr(reco, "box", None)
+        if box is None and reco.best_result is not None:
+            box = getattr(reco.best_result, "box", None)
+        if box is None:
+            return False
+        result = context.run_action(node, box=box)
+        if not result or not result.success:
+            raise RuntimeError(error_msg)
+        return True
+
     def _dismiss_popup_confirm(self, context: Context, image: np.ndarray) -> bool:
         """安全点击识别到的通用确认/确定弹窗，先排查安全验证，再显式传入识别 box 并校验点击结果。"""
         sec_hint = self._check_security_verify(context, image)
         if sec_hint:
             raise SecurityVerifyRequiredError(sec_hint)
-        confirm = context.run_recognition("BlackSiteDismissPopupConfirm", image)
-        if not (confirm and confirm.hit):
-            return False
-        box = getattr(confirm, "box", None)
-        if box is None and confirm.best_result is not None:
-            box = getattr(confirm.best_result, "box", None)
-        if box is None:
-            return False
-        result = context.run_action("BlackSiteDismissPopupConfirm", box=box)
-        if not result or not result.success:
-            raise RuntimeError("提示弹窗确认按钮点击失败")
-        return True
+        return self._run_recognized_node_action(
+            context, image, "BlackSiteDismissPopupConfirm", "提示弹窗确认按钮点击失败"
+        )
+
+    def _dismiss_anti_cheat_notice(self, context: Context, image: np.ndarray) -> bool:
+        """识别并点击取消「安装反作弊预启动模式」弹窗，防止阻断进入特勤处或制造流程。"""
+        if self._run_recognized_node_action(
+            context, image, "PopupDismissAntiCheatNotice", "反作弊预启动提示弹窗取消按钮点击失败"
+        ):
+            print("[MaaCraft] 检测到反作弊预启动安装提示，已自动点击「取消」关闭")
+            return True
+        return False
 
     def _notify_security_verify(self, reason: str, webhook_url: str = "") -> None:
         msg = (
@@ -614,11 +630,14 @@ class BlackSiteCraftOrchestrator(CustomAction):
         """若当前停留在提示弹窗/子页面/甚至大厅与ESC菜单，安全恢复到特勤处制造主页面。"""
         for _ in range(3):
             img = self._grab_image(context)
-            if self._is_on_craft_page(context, img):
-                return img
             sec_hint = self._check_security_verify(context, img)
             if sec_hint:
                 raise SecurityVerifyRequiredError(sec_hint)
+            if self._dismiss_anti_cheat_notice(context, img):
+                time.sleep(0.5)
+                continue
+            if self._is_on_craft_page(context, img):
+                return img
             if allow_enter and self._is_outside_blacksite(context, img):
                 print("[MaaCraft] 检测到已不在特勤处内（大厅/ESC菜单），调用 EnterBlackSiteEntry 自动返回...")
                 context.run_task("EnterBlackSiteEntry")
@@ -658,8 +677,10 @@ class BlackSiteCraftOrchestrator(CustomAction):
             last_after_img = after_img
             if not self._is_on_craft_page(context, after_img):
                 return True
-            # 若存在未遮挡左上角“技术中心”的局部确认弹窗，尝试先关闭再重试
-            if self._dismiss_popup_confirm(context, after_img):
+            # 若存在未遮挡左上角“技术中心”的局部确认弹窗或反作弊安装提示，先关闭再重试
+            if self._dismiss_anti_cheat_notice(context, after_img):
+                time.sleep(0.5)
+            elif self._dismiss_popup_confirm(context, after_img):
                 print(f"[MaaCraft] 点击 {label} 后检测到局部弹窗，尝试关闭后重试...")
                 time.sleep(0.5)
             if attempt + 1 < max_attempts:
@@ -891,6 +912,9 @@ class BlackSiteCraftOrchestrator(CustomAction):
         )
 
         img = self._grab_image(context)
+        if not dry_run and self._dismiss_anti_cheat_notice(context, img):
+            time.sleep(0.5)
+            img = self._grab_image(context)
         if not self._is_on_craft_page(context, img):
             sec_hint = self._check_security_verify(context, img)
             if sec_hint:

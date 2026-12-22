@@ -5,6 +5,7 @@
         "timeout": 180000,
         "rate_limit": 1500,
         "next": [
+            "[JumpBack]PopupDismissAntiCheatNotice",
             "BlackSiteCraftPageReady",
             "CloudGameLobbyReady",
             "[JumpBack]PopupDismissObservationNotice",
