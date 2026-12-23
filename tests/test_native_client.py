@@ -320,6 +320,7 @@ class NativeClientHelperTests(unittest.TestCase):
             self.assertFalse(has_native_display_backup(bak_dir))
             self.assertEqual(hd_path.read_bytes(), hd_orig.encode("utf-8"))
 
+    @unittest.skipUnless(HAS_QT_GUI, "需要 PySide6 与 qfluentwidgets 桌面 GUI 依赖")
     def test_gui_exit_and_startup_auto_restore_display_backup(self) -> None:
         from gui.state import AppState
 
